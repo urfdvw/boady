@@ -1,5 +1,5 @@
 {
-  "_comment": "Never synced in either direction: OS junk on USB drives, and the MicroPython ID file. Read by the backend (boady/sync.py) and the frontend (src/hw/syncRules.ts); a path is excluded if any of its parts matches. See Specs/additional_specs.md D9, D47.",
+  "_comment": "Never synced in either direction: OS junk on USB drives, and the MicroPython ID file. Read by the backend (boady/sync.py) and the frontend (src/hw/syncRules.ts); a path is excluded if any of its parts matches; folded_names match ignoring case and trailing dots or spaces (code review #40: a .git synced into src/ is a repository whose config git would run). See Specs/additional_specs.md D9, D47.",
   "names": [
     ".DS_Store",
     ".Trashes",
@@ -15,6 +15,14 @@
     "desktop.ini",
     "LOST.DIR"
   ],
-  "prefixes": ["._", ".Trash-"],
-  "root_files": [".boady_id"]
+  "prefixes": [
+    "._",
+    ".Trash-"
+  ],
+  "root_files": [
+    ".boady_id"
+  ],
+  "folded_names": [
+    ".git"
+  ]
 }

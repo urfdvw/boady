@@ -434,3 +434,16 @@ async def test_a_queued_discard_never_runs_on_a_project_opened_meanwhile(env, bo
     res = await ws.wait(result("d-a"), timeout=10)
     assert not res["ok"] and "project_changed" in res["error"]
     assert bfile.read_text() == "B edits, unsaved"
+
+
+async def test_board_git_files_never_reach_src(env, board):
+    """Code review #40: a .git written on the board would become src/.git (a repository whose
+    config git runs) through refresh + discard; it is never mirrored, listed or discarded."""
+    app, client = env
+    ws = await connect(client, app.token)
+    await project_on_real_board(ws, {"code.py": b"A0", ".git/config": b"[core]\n\tfsmonitor = touch pwned\n", "lib/.GIT/HEAD": b"x"})
+    assert ".git/config" not in app.mirror().files() and "lib/.GIT/HEAD" not in app.mirror().files()
+    assert not any(".git" in p.lower() for p in unsaved(app))
+    with pytest.raises(mcp_tools.HardwareError, match="never saved or discarded"):
+        await mcp_tools.discard_changes(app.tool_ctx, [".git/config"])
+    assert not (app.project.path / "src" / ".git").exists()

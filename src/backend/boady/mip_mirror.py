@@ -35,6 +35,8 @@ from typing import Any
 from mpremote import mip
 from mpremote.commands import CommandError
 
+from . import sync
+
 INDEX = "https://micropython.org/pi/v2"
 TARGET = "lib"
 _lock = threading.Lock()  # redirect_stdout is process-wide
@@ -49,6 +51,8 @@ class MirrorTransport:
         self.written: list[str] = []
 
     def _path(self, p: str) -> Path:
+        if sync.excluded(p):  # e.g. lib/.git/config: never installed (code review #40)
+            raise CommandError(f"path never installed: {p}")
         target = (self.src / p.lstrip("/")).resolve()
         if target != self.src and self.src not in target.parents:
             raise CommandError(f"path outside the mirror: {p}")

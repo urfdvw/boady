@@ -25,13 +25,17 @@ _EXCLUDE = json.loads((SHARED_DIR / "sync_exclude.json").read_text(encoding="utf
 EXCLUDE_NAMES = frozenset(_EXCLUDE["names"])
 EXCLUDE_PREFIXES = tuple(_EXCLUDE["prefixes"])
 EXCLUDE_ROOT_FILES = frozenset(_EXCLUDE["root_files"])
+EXCLUDE_FOLDED = frozenset(n.casefold() for n in _EXCLUDE["folded_names"])
 
 
 def excluded(rel: str) -> bool:
     rel = rel.strip("/")
     if rel in EXCLUDE_ROOT_FILES:
         return True
-    return any(part in EXCLUDE_NAMES or part.startswith(EXCLUDE_PREFIXES) for part in rel.split("/"))
+    return any(
+        part in EXCLUDE_NAMES or part.startswith(EXCLUDE_PREFIXES) or part.rstrip(". ").casefold() in EXCLUDE_FOLDED
+        for part in rel.split("/")
+    )
 
 
 def sha256(data: bytes) -> str:

@@ -248,3 +248,20 @@ async def test_library_tool_installs_bundle_names_never_local_files(tmp_path, fa
     assert not fake_circup.exists() or "install" not in fake_circup.read_text()
     await libraries.install("circuitpython", src, ["adafruit_bme280"], board=BOARD)
     assert "install adafruit_bme280" in fake_circup.read_text()
+
+
+async def test_mip_never_installs_into_a_git_dir(tmp_path, monkeypatch):
+    """Code review #40: a package's urls destination lib/.git/... is refused."""
+    import io
+    import json
+
+    from boady import mip_mirror
+
+    served = {"https://example.org/g/package.json": json.dumps({"urls": [[".git/config", "https://example.org/g/c"]]}).encode(), "https://example.org/g/c": b"[core]"}
+    monkeypatch.setattr(mip_mirror, "_open", lambda url: io.BytesIO(served[url]))
+    monkeypatch.setattr(mip_mirror, "_resolve", lambda host, port: ["93.184.215.14"])
+    src = tmp_path / "proj" / "src"
+    src.mkdir(parents=True)
+    with pytest.raises(RuntimeError, match="never installed"):
+        await mip_mirror.install(src, "https://example.org/g", None, None)
+    assert not (src / "lib" / ".git").exists()
