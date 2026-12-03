@@ -42,8 +42,20 @@ GIT_ALLOWED = {
 # Options that write files or run programs: refused for every git subcommand.
 GIT_DENY_OPTS = ("--output", "--output-directory", "--upload-pack", "--receive-pack", "--exec",
                  "--ext-diff", "--open-files-in-pager", "--config-env", "--template", "--separate-git-dir")
-# Their short forms, per subcommand (also inside a cluster such as ``-ix``).
-GIT_DENY_SHORT = {"rebase": "x", "grep": "O"}
+# Their short forms, per subcommand (also inside a cluster such as ``-ix``), and the short
+# options of that subcommand that take a value: a cluster ends at the first of them
+# (``grep -eOrder`` is the pattern "Order", not -O; code review #16).
+GIT_DENY_SHORT = {"rebase": ("x", "sXC"), "grep": ("O", "efABCm")}
+# Options whose value is text (a message, pattern or format), never a path: their values
+# are not checked as paths (``commit -m "/tmp note"``; code review #16).
+GIT_TEXT_OPTS = {
+    "commit": {"-m", "--message"},
+    "tag": {"-m", "--message"},
+    "stash": {"-m", "--message"},
+    "merge": {"-m"},
+    "grep": {"-e"},
+    **{sub: {"-S", "-G", "--grep", "--format", "--pretty", "--author", "--committer"} for sub in ("log", "show", "shortlog", "rev-list", "diff")},
+}
 GIT_CONFIG_READ = ("--get", "--get-all", "--get-regexp", "--list", "-l")
 SHELL_META = (";", "&", "|", "`", "$(", ">", "<", "\n", "\r")
 GIT_GLOBAL_OK = "--literal-pathspecs"  # the one git global option the agent may use (D48)
@@ -143,13 +155,26 @@ def _bad_target(root: Path, a: str) -> bool:
 
 
 def _args_leave_root(argv: list[str], root: Path) -> bool:
+    text = GIT_TEXT_OPTS.get(argv[1], set()) if argv[0] == "git" and len(argv) > 1 else set()
+    skip = False
     for a in argv[1:]:
+        if skip:  # the value of a text option
+            skip = False
+            continue
+        if a in text:
+            skip = True
+            continue
         if a.startswith("--"):
-            if "=" in a and _bad_target(root, a.split("=", 1)[1]):  # --x=/elsewhere
+            name, eq, value = a.partition("=")
+            if eq and name not in text and _bad_target(root, value):  # --x=/elsewhere
                 return True
             continue
-        if a.startswith("-") and len(a) > 2 and _bad_target(root, a[2:]):  # -O/elsewhere
-            return True
+        if a.startswith("-") and len(a) > 2:
+            if a[:2] in text:  # -m"text"
+                continue
+            if _bad_target(root, a[2:]):  # -O/elsewhere
+                return True
+            continue
         if not a.startswith("-") and _bad_target(root, a):
             return True
     return False
@@ -165,9 +190,14 @@ def _denied_option(sub: str, a: str) -> str | None:
                 if opt.startswith(name):
                     return opt
         return None
-    letter = GIT_DENY_SHORT.get(sub)
-    if letter and a.startswith("-") and letter in a[1:]:
-        return f"-{letter}"
+    deny = GIT_DENY_SHORT.get(sub)
+    if deny and a.startswith("-"):
+        letter, takes_value = deny
+        for ch in a[1:]:
+            if ch == letter:
+                return f"-{letter}"
+            if ch in takes_value:  # the rest of the cluster is this option's value
+                break
     return None
 
 
@@ -197,7 +227,15 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
         return f"git {argv[1]} is not available in boady."
     if argv[1] == "config" and not any(a in GIT_CONFIG_READ for a in argv[2:]):
         return "Changing git config is not allowed."
+    text = GIT_TEXT_OPTS.get(argv[1], set())
+    skip = False
     for a in argv[2:]:
+        if skip:  # a message or pattern, e.g. grep -e -O2 (but -e -e -O is -O again)
+            skip = False
+            continue
+        if a in text:
+            skip = True
+            continue
         denied = _denied_option(argv[1], a)
         if denied:
             return f"git option {denied} is not allowed (it writes files or runs programs)."
