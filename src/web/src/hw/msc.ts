@@ -103,8 +103,11 @@ export async function removeFile(root: FileSystemDirectoryHandle, path: string):
   try {
     const d = await dirFor(root, path, false);
     await d.removeEntry(parts[parts.length - 1]);
-  } catch {
-    return;
+  } catch (e: any) {
+    // already gone (or a file stands where a directory of the path was): nothing to delete.
+    // Anything else (read-only drive, permission lost) is a failed save (code review #10).
+    if (e?.name === "NotFoundError" || e?.name === "TypeMismatchError") return;
+    throw e;
   }
   // prune directories that became empty
   for (let i = parts.length - 1; i > 0; i--) {

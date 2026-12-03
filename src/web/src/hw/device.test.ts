@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fromUtf8, parsePyBytes, pyBytes, toBase64, utf8 } from "./bytes";
 import { choosePorts, DeviceManager, replScore } from "./device";
+import { removeFile } from "./msc";
 import { FakeDir, FakeFile } from "./fakeDrive";
 
 /** A scripted CircuitPython-like board, for faults the emulator cannot produce on demand. */
@@ -152,6 +153,19 @@ describe("file <-> directory on the drive (review 9, finding 5)", () => {
     expect(root.children.get("data")?.kind).toBe("directory");
     await dm.handle("fs.apply", { files: { data: b64("a file again") }, delete: ["data/log.txt"] }, new AbortController().signal);
     expect(root.children.get("data")?.kind).toBe("file");
+  });
+});
+
+describe("MSC deletion errors (code review #10)", () => {
+  it("a missing file is fine; a refused deletion fails the save", async () => {
+    const root = new FakeDir();
+    root.children.set("a.py", new FakeFile("a.py", utf8("a")));
+    await removeFile(root as unknown as FileSystemDirectoryHandle, "gone.py");
+    await removeFile(root as unknown as FileSystemDirectoryHandle, "a.py/x.py");
+    root.removeEntry = async () => {
+      throw new DOMException("read-only", "NotAllowedError");
+    };
+    await expect(removeFile(root as unknown as FileSystemDirectoryHandle, "a.py")).rejects.toThrow("read-only");
   });
 });
 
