@@ -354,6 +354,7 @@
   "err.invalid_board_name": "Enter a name.",
   "err.no_uf2": "Choose a UF2 file.",
   "err.fs_check_failed": "Could not check the board's filesystem.",
+  "err.flash_not_saved": "The virtual board's files could not be stored in this browser; changes since the last successful store are lost when the board stops.",
   "err.emulator_failed": "The virtual board failed (firmware or worker error). Try again, or delete and recreate it.",
   "err.unsupported_runtime": "boady supports CircuitPython and MicroPython boards.",
   "err.board_other_project": "The connected board belongs to another project.",

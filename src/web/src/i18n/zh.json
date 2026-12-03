@@ -354,6 +354,7 @@
   "err.invalid_board_name": "请输入名称。",
   "err.no_uf2": "请选择 UF2 文件。",
   "err.fs_check_failed": "无法检查板子的文件系统。",
+  "err.flash_not_saved": "虚拟板子的文件没能存进这个浏览器；板子停下时，自上次成功存储以来的改动会丢失。",
   "err.emulator_failed": "虚拟板子出错（固件或 worker 错误）。请重试，或删除后重建。",
   "err.unsupported_runtime": "boady 支持 CircuitPython 和 MicroPython 板子。",
   "err.board_other_project": "当前板子属于另一个项目。",

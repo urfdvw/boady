@@ -16,6 +16,8 @@ export interface SerialLink {
   readonly emulated?: { runtime: string; firmware: string; /** id of the virtual board (D52) */ board?: string };
   onData: (b: Uint8Array) => void;
   onLost: () => void;
+  /** Virtual boards: saving the flash failed (message), or worked again (null). */
+  onSaveError?: (error: string | null) => void;
   write(b: Uint8Array): Promise<void>;
   close(): Promise<void>;
 }

@@ -62,6 +62,7 @@ export class EmulatorLink implements SerialLink, EmulatorPins {
   readonly port = null;
   onData: (b: Uint8Array) => void = () => {};
   onLost: () => void = () => {};
+  onSaveError: (error: string | null) => void = () => {};
   pins: PinState = { levels: 0, outputs: 0 };
   private closed = false;
   private pinListeners = new Set<() => void>();
@@ -103,10 +104,18 @@ export class EmulatorLink implements SerialLink, EmulatorPins {
   /** Persist the current flash (e.g. after a sync). */
   async checkpoint(): Promise<void> {
     if (this.closed) return;
+    let flash: Uint8Array;
     try {
-      await this.save(await this.host.flash());
+      flash = await this.host.flash();
     } catch {
-      /* a failed checkpoint must not fail the sync that triggered it */
+      return; // the emulator is going away: onLost reports it
+    }
+    try {
+      await this.save(flash);
+      this.onSaveError(null);
+    } catch (e: any) {
+      // a failed checkpoint must not fail the sync that triggered it, but the user is told
+      this.onSaveError(String(e?.message || e));
     }
   }
 

@@ -165,6 +165,13 @@ export class DeviceManager implements Hardware {
     this.conns = { repl: link };
     link.onData = (b) => this.onData("repl", b);
     link.onLost = () => this.disconnect(false);
+    link.onSaveError = (err) => {
+      if (this.conns.repl !== link || this.error === err) return;
+      if (err || this.error?.startsWith("flash_not_saved")) {
+        this.error = err;
+        this.bump();
+      }
+    };
     this.error = null;
     if (!info.version) {
       try {

@@ -149,6 +149,30 @@ describe("virtual boards in IndexedDB (D52)", () => {
     expect(w.sent.some((m) => m.type === "stop")).toBe(true);
   });
 
+  it("a flash image that cannot be stored is reported, and cleared once storing works (code review #26)", async () => {
+    const w = new FakeWorker();
+    const host = new WorkerHost(w);
+    let fail = true;
+    const link = new EmulatorLink(host, { runtime: "circuitpython", firmware: "x" }, async (f) => {
+      if (fail) throw new Error("flash_not_saved: QuotaExceededError");
+      await saveFlash("vb-quota", f);
+    });
+    const errors: (string | null)[] = [];
+    link.onSaveError = (e) => errors.push(e);
+    w.reply({ type: "ready" });
+    await host.ready();
+    for (const ok of [false, true]) {
+      fail = !ok;
+      const cp = link.checkpoint();
+      for (let i = 0; i < 50 && !w.sent.filter((m) => m.type === "flash")[ok ? 1 : 0]; i++) await new Promise((r) => setTimeout(r, 5));
+      const req = w.sent.filter((m) => m.type === "flash")[ok ? 1 : 0];
+      w.reply({ type: "flash", id: req.id, flash: new Uint8Array(2 * 1024 * 1024).fill(5) });
+      await cp;
+    }
+    expect(errors).toEqual(["flash_not_saved: QuotaExceededError", null]);
+    expect((await loadFlash("vb-quota"))![0]).toBe(5);
+  });
+
   it("starts an uploaded UF2 from IndexedDB, with the board's machine ID", async () => {
     const b = await createBoard({ name: "u", runtime: "micropython", uf2: { bytes: uf2(), name: "my.uf2" } });
     const w = new FakeWorker();

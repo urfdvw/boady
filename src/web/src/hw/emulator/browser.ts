@@ -239,12 +239,13 @@ export async function loadFlash(id: string): Promise<Uint8Array | undefined> {
   }
 }
 
-/** Exported for tests. */
+/** Exported for tests. A failure is thrown (code review, #26): the caller tells the user
+ *  that the board's files are not kept, instead of losing them silently. */
 export async function saveFlash(id: string, flash: Uint8Array): Promise<void> {
   try {
     await idb("flash", "readwrite", (s) => s.put(flash, id));
-  } catch {
-    /* storage unavailable: the board starts from its last saved image next time */
+  } catch (e: any) {
+    throw new Error(`flash_not_saved: ${e?.message || e}`);
   }
 }
 
