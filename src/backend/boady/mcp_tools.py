@@ -7,6 +7,7 @@ trusted copy; save = local src/ -> board (per file), discard = mirror -> local s
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -166,8 +167,24 @@ def _ready_mirror(ctx: ToolContext, m: Mirror) -> None:
         raise HardwareError("refresh_needed: the mirror does not describe the connected board yet; call refresh_from_device first")
 
 
+_mirror_locks: dict[Path, asyncio.Lock] = {}
+
+
+def _mirror_lock(m: Mirror) -> asyncio.Lock:
+    """One at a time per mirror: refresh, save and discard. A refresh that read the board
+    before a save wrote it must not replace the mirror after the save, and a save must
+    not plan from a mirror a refresh is rebuilding (code review, #24)."""
+    return _mirror_locks.setdefault(m.root.resolve(), asyncio.Lock())
+
+
 async def refresh_mirror(ctx: ToolContext) -> dict[str, Any]:
     """Read every board file into the mirror (the local src/ is not touched)."""
+    _, m = _open(ctx)
+    async with _mirror_lock(m):
+        return await _refresh_mirror(ctx)
+
+
+async def _refresh_mirror(ctx: ToolContext) -> dict[str, Any]:
     root, m = _open(ctx)
     if not ctx.bridge.connected:
         raise HardwareError("Device not connected.")
@@ -208,6 +225,12 @@ async def save_to_device(ctx: ToolContext, paths: list[str] | None = None) -> di
     """Save: make the board equal to local src/ for ``paths`` (default: every unsaved
     file). Files local has are written, files only the board has are deleted
     (``boot_out.txt`` never). The plan comes from the mirror; the board is not read."""
+    _, m = _open(ctx)
+    async with _mirror_lock(m):
+        return await _save_to_device(ctx, paths)
+
+
+async def _save_to_device(ctx: ToolContext, paths: list[str] | None) -> dict[str, Any]:
     root, m = _open(ctx)
     if not ctx.bridge.connected:
         raise HardwareError("Device not connected.")
@@ -277,6 +300,12 @@ def device_diff(ctx: ToolContext, path: str | None = None) -> dict[str, Any]:
 
 async def discard_changes(ctx: ToolContext, paths: list[str] | None = None) -> dict[str, Any]:
     """Discard: the mirror overwrites local src/ for ``paths`` (default: every unsaved file)."""
+    _, m = _open(ctx)
+    async with _mirror_lock(m):
+        return await _discard_changes(ctx, paths)
+
+
+async def _discard_changes(ctx: ToolContext, paths: list[str] | None) -> dict[str, Any]:
     root, m = _open(ctx)
     if not m.meta().get("complete"):
         raise HardwareError("refresh_needed: the board has not been read yet")

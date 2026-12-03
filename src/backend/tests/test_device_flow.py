@@ -339,6 +339,28 @@ async def test_a_save_that_fails_halfway_leaves_the_mirror_stale(env, board):
     assert st
 
 
+async def test_refresh_waits_for_a_running_save(env, board):
+    """Code review #24: a refresh started during a save reads the board only after the
+    save ended, so its older read never replaces what the save wrote."""
+    app, client = env
+    ws = await connect(client, app.token)
+    await project_on_real_board(ws, {"code.py": b"A0"})
+    ws.board = None
+    (app.project.path / "src" / "code.py").write_text("A1")
+    save = asyncio.create_task(mcp_tools.save_to_device(app.tool_ctx))
+    apply = await ws.wait(lambda m: m["type"] == "hw.request" and m["op"] == "fs.apply", timeout=10)
+    refresh = asyncio.create_task(mcp_tools.refresh_mirror(app.tool_ctx))
+    await asyncio.sleep(0.2)
+    assert not any(m["type"] == "hw.request" and m["op"] == "fs.read_all" for m in ws.inbox)  # waits for the save
+    await ws.send({"type": "hw.response", "id": apply["id"], "ok": True, "result": {"written": ["code.py"], "deleted": []}})
+    await save
+    read = await ws.wait(lambda m: m["type"] == "hw.request" and m["op"] == "fs.read_all", timeout=10)
+    await ws.send({"type": "hw.response", "id": read["id"], "ok": True, "result": {"files": {"code.py": base64.b64encode(b"A1").decode()}}})
+    await refresh
+    assert app.mirror().read("code.py") == b"A1" and app.mirror().meta()["complete"] is True
+    assert unsaved(app).get("code.py") is None
+
+
 async def test_a_mirror_of_another_board_is_neither_diffed_nor_discarded(env, board):
     """Code review #9: after a rebind whose read failed, the mirror still holds the old
     board's files; "Don't save" must not write them into src/."""
