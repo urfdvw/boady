@@ -77,3 +77,31 @@ it("offers commit and push, pull with a remote; commit and publish without one (
     host.remove();
   }
 });
+
+it("pushes earlier commits when there is nothing to commit (code review #6)", async () => {
+  const calls: [string, any][] = [];
+  const backend = {
+    state: { git: { status: [], log: [], remotes: ["origin"] } },
+    action: async (name: string, p: any) => {
+      calls.push([name, p]);
+      return { hash: null, message: null, pushed: true };
+    },
+  } as unknown as Backend;
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  act(() =>
+    root.render(
+      <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+        <VersionTab backend={backend} />
+      </I18nContext.Provider>,
+    ),
+  );
+  const push = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Push") as HTMLButtonElement;
+  expect(push.disabled).toBe(false);
+  await act(async () => push.click());
+  expect(calls).toEqual([["git.commit_push", { message: "" }]]);
+  expect(host.textContent).toContain("Pushed.");
+  act(() => root.unmount());
+  host.remove();
+});

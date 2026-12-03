@@ -362,5 +362,7 @@
   "err.unsafe_project_file": "The project contains a file boady will not use.",
   "err.drive_not_restored": "The CIRCUITPY drive could not be given back; press reset on the board.",
   "settings.signInAgain": "Sign in again",
-  "connect.openHelp": "Project \"{name}\" is open. Connect a board to continue; another board closes it."
+  "connect.openHelp": "Project \"{name}\" is open. Connect a board to continue; another board closes it.",
+  "version.push": "Push",
+  "version.pushed": "Pushed."
 }

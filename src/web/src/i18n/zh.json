@@ -362,5 +362,7 @@
   "err.unsafe_project_file": "项目里有 boady 不会使用的文件。",
   "err.drive_not_restored": "无法交还 CIRCUITPY 盘；请按板子的复位键。",
   "settings.signInAgain": "重新登录",
-  "connect.openHelp": "项目「{name}」已打开。连接板子即可继续；连上另一块板子会关闭它。"
+  "connect.openHelp": "项目「{name}」已打开。连接板子即可继续；连上另一块板子会关闭它。",
+  "version.push": "推送",
+  "version.pushed": "已推送。"
 }

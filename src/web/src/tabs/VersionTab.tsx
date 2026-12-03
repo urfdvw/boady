@@ -59,7 +59,8 @@ export function VersionTab({ backend }: { backend: Backend }) {
         setMessage("");
         return r;
       },
-      (r) => (r.pushed ? t("version.committedPushed", { message: r.message }) : t("version.committed", { message: r.message })),
+      (r) =>
+        !r.message ? t("version.pushed") : r.pushed ? t("version.committedPushed", { message: r.message }) : t("version.committed", { message: r.message }),
     );
 
   return (
@@ -90,8 +91,10 @@ export function VersionTab({ backend }: { backend: Backend }) {
         )}
         <div className="commit-row">
           <input value={message} placeholder={t("version.commitMsg")} onChange={(e) => setMessage(e.target.value)} />
-          <button className="btn primary" disabled={!!busy || changes.length === 0} onClick={commit}>
-            <GitCommitHorizontal size={14} /> {hasRemote ? t("version.commitPush") : t("version.commit")}
+          {/* with a remote and nothing to commit it pushes earlier commits (code review #6) */}
+          <button className="btn primary" disabled={!!busy || (changes.length === 0 && !hasRemote)} onClick={commit}>
+            <GitCommitHorizontal size={14} />{" "}
+            {!hasRemote ? t("version.commit") : changes.length === 0 ? t("version.push") : t("version.commitPush")}
           </button>
         </div>
         <p className="muted small">{t("version.messageHelp")}</p>
