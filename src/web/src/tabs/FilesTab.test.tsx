@@ -1,0 +1,105 @@
+// @vitest-environment happy-dom
+/**
+ * Files tab and local disk (D55, D56; code review #14): a change on disk reloads the
+ * open file, the echo of the tab's own write is ignored, and typing not yet written
+ * is kept (the editor's write lands last).
+ */
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it } from "vitest";
+import type { Backend } from "../backend";
+import { I18nContext, translate } from "../i18n";
+import { setOpen } from "../state/drafts";
+import { FilesTab } from "./FilesTab";
+
+(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function fake(projectId: string, disk: { text: string }) {
+  let listener: ((paths: string[], project?: string) => void) | null = null;
+  const writes: string[] = [];
+  let release: (() => void) | null = null;
+  const b = {
+    state: {
+      project: { id: projectId },
+      tree: [
+        { path: "src", dir: true },
+        { path: "src/code.py", dir: false },
+      ],
+      board: { status: [], mirror_time: 1, complete: true, stale: false },
+    },
+    holdWrites: false,
+    writes,
+    changed: (paths: string[]) => listener?.(paths, projectId),
+    release: () => release?.(),
+    onFilesChanged: (fn: any) => ((listener = fn), () => (listener = null)),
+    action: async (name: string, p: any) => {
+      if (name === "file.read") return { path: p.path, text: disk.text };
+      if (name === "file.write") {
+        writes.push(p.text);
+        if (b.holdWrites) await new Promise<void>((r) => (release = r));
+        disk.text = p.text;
+        return {};
+      }
+      return {};
+    },
+  };
+  return b;
+}
+
+const roots: (() => void)[] = [];
+afterEach(() => roots.splice(0).forEach((f) => f()));
+
+function render(b: unknown) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  act(() =>
+    root.render(
+      <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+        <FilesTab backend={b as Backend} landscape />
+      </I18nContext.Provider>,
+    ),
+  );
+  roots.push(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  return host;
+}
+
+const editorText = (host: HTMLElement) => (host.querySelector(".cm-content") as HTMLElement | null)?.textContent ?? null;
+
+it("reloads the open file when it changes on disk", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-a", disk);
+  const host = render(b);
+  await act(async () => ([...host.querySelectorAll(".tree-name")].find((x) => x.textContent?.includes("code.py")) as HTMLElement).click());
+  expect(editorText(host)).toBe("v1");
+  disk.text = "changed by Claude";
+  await act(async () => b.changed(["src/code.py"]));
+  expect(editorText(host)).toBe("changed by Claude");
+  disk.text = "not reported";
+  await act(async () => b.changed(["src/other.py"]));
+  expect(editorText(host)).toBe("changed by Claude");
+});
+
+it("ignores the echo of its own write and keeps typing that is not written yet", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-b", disk);
+  // a draft from before (the tab was closed while typing): written again on mount
+  setOpen("files-b", { path: "src/code.py", file: { text: "v1" }, text: "typed", saved: "v1" });
+  b.holdWrites = true;
+  const host = render(b);
+  await act(async () => sleep(600));
+  expect(b.writes).toEqual(["typed"]);
+  // someone else writes while our write is still on its way: ours lands last
+  disk.text = "other writer";
+  await act(async () => b.changed(["src/code.py"]));
+  expect(editorText(host)).toBe("typed");
+  await act(async () => b.release());
+  // the echo of our own write changes nothing
+  await act(async () => b.changed(["src/code.py"]));
+  expect(editorText(host)).toBe("typed");
+  expect(disk.text).toBe("typed");
+});
