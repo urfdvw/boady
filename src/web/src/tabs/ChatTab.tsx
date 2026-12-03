@@ -120,6 +120,12 @@ export function ChatTab({ backend }: { backend: Backend }) {
     return m;
   }, [items]);
 
+  // a refused message (agent_busy) comes back into the box
+  useEffect(() => {
+    const u = backend.takeUnsent();
+    if (u) setDraft((d) => (d.trim() ? `${u}\n${d}` : u));
+  });
+
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;

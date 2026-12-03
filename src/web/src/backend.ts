@@ -141,6 +141,8 @@ export class Backend {
   selectRequired: any = null;
   /** set when a turn ends; cleared by the UI when the chat tab is visible */
   turnEndedUnseen = false;
+  private lastSent: string | null = null;
+  private unsent: string | null = null;
   chatVisible = true;
 
   private version = 0;
@@ -291,6 +293,12 @@ export class Backend {
         // pending approvals are re-sent separately; keep their status pending
         break;
       case "item":
+        // a message sent while Claude was still starting a turn is refused: give its text
+        // back to the chat box (code review #46)
+        if (m.item.kind === "notice" && m.item.text === "agent_busy" && this.lastSent !== null) {
+          this.unsent = this.unsent ? `${this.unsent}\n${this.lastSent}` : this.lastSent;
+          this.lastSent = null;
+        }
         this.items = [...this.items, m.item];
         if (m.item.kind === "assistant") this.partial = "";
         break;
@@ -361,7 +369,15 @@ export class Backend {
   }
 
   sendMessage(text: string) {
+    this.lastSent = text;
     this.conn.send({ type: "user_message", text });
+  }
+
+  /** Takes the text of a message the backend refused (agent_busy), for the chat box. */
+  takeUnsent(): string | null {
+    const u = this.unsent;
+    this.unsent = null;
+    return u;
   }
 
   interrupt() {

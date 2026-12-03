@@ -38,6 +38,7 @@ function fakeBackend(state: any) {
       return {};
     },
     setChatVisible: () => {},
+    takeUnsent: () => null,
     onFilesChanged: () => () => {},
     dismissSelect: () => {},
   };
