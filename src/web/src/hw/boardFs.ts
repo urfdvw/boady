@@ -110,7 +110,9 @@ export async function removeFiles(r: RawRepl, paths: string[]): Promise<void> {
   }
   const sortedDirs = [...dirs].sort((a, b) => b.split("/").length - a.split("/").length);
   await r.exec(
-    `import os\nfor p in (${paths.map((p) => pyPath("/" + p)).join(",")},):\n try:\n  os.remove(p)\n except OSError:\n  pass\n` +
+    // only "already gone" (ENOENT) is fine: a read-only filesystem or a directory in the
+    // way is an error, or the mirror would record a deletion that did not happen (code review, #28)
+    `import os\nfor p in (${paths.map((p) => pyPath("/" + p)).join(",")},):\n try:\n  os.remove(p)\n except OSError as e:\n  if e.args[0] != 2:\n   raise\n` +
       (sortedDirs.length ? `for d in (${sortedDirs.map(pyPath).join(",")},):\n try:\n  os.rmdir(d)\n except OSError:\n  pass` : ""),
   );
 }

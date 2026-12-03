@@ -274,6 +274,11 @@ for (const runtime of ["micropython", "circuitpython"] as const) {
       const all = (await dm.handle("fs.read_all", {}, signal())).files;
       expect(fromUtf8(fromBase64(all["data"]))).toBe("a file again");
       await apply({}, ["data"]);
+      // a file already gone is fine; a directory in the way is an error (code review #28)
+      await apply({}, ["never-there.py"]);
+      await apply({ "dir/x.py": toBase64(utf8("x")) }, []);
+      await expect(apply({}, ["dir"])).rejects.toThrow();
+      await apply({}, ["dir/x.py"]);
     }, 240000);
 
     it("keeps the console read-only while a sync runs", async () => {
