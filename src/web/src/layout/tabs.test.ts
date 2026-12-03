@@ -47,7 +47,7 @@ describe("tab rules", () => {
     expect(s.recent).toHaveLength(9);
   });
 
-  it("hides the Emulator tab outside test projects (D42)", () => {
+  it("hides the Emulator tab without a virtual board (D52)", () => {
     let s = selectTwo(initialTabs(), "serial", "emulator");
     expect(s.open).toEqual(["serial", "emulator"]);
     expect(visibleOpen(s, ["emulator"])).toEqual(["serial"]);

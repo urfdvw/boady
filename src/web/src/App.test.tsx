@@ -94,7 +94,7 @@ afterEach(() => {
   for (const c of cleanup.splice(0)) c();
 });
 
-function render(backend: Backend, dm: DeviceManager | null) {
+function render(backend: Backend, dm: DeviceManager) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);

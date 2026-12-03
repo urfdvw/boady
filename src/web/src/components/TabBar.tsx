@@ -18,7 +18,7 @@ export const TAB_ICONS: Record<TabId, ComponentType<{ size?: number }>> = {
 
 interface Props {
   open: TabId[];
-  /** Tabs not shown right now (D42: the Emulator tab outside test projects). */
+  /** Tabs not shown right now (the Emulator tab without a virtual board, D52). */
   hidden?: readonly TabId[];
   landscape: boolean;
   badge: Partial<Record<TabId, boolean>>;

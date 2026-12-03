@@ -75,20 +75,6 @@ describe("backend client review fixes", () => {
   });
 });
 
-describe("test projects (D40)", () => {
-  it("tells the hardware layer about every new state", () => {
-    const conn = new FakeConn();
-    let states = 0;
-    const hw: Hardware = { caps: { serial: true, msc: false }, mode: "browser", handle: async () => ({}), onState: () => states++ };
-    const b = new Backend(conn, hw, "t");
-    b.start();
-    conn.onMessage({ type: "hello.ok" });
-    conn.onMessage({ type: "state", project: null });
-    conn.onMessage({ type: "state", project: null });
-    expect(states).toBe(2);
-  });
-});
-
 describe("chat state (review 7, coverage)", () => {
   it("builds the chat from history, items, deltas and turns", () => {
     const { b, conn } = setup();

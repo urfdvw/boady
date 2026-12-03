@@ -240,7 +240,6 @@ export class Backend {
         this.state = m as BackendState;
         if (!this.state.project) this.items = [];
         this.bump();
-        this.hw.onState?.();
         break;
       case "agent_event":
         this.onAgentEvent(m);

@@ -38,7 +38,7 @@ function store(key: string, value: unknown) {
   }
 }
 
-export function App({ backend: b, hw }: { backend: Backend; hw: DeviceManager | null }) {
+export function App({ backend: b, hw }: { backend: Backend; hw: DeviceManager }) {
   const backend = useBackend(b);
   const dm = useDevice(hw);
   const { landscape, keyboard } = useViewport();
@@ -79,13 +79,13 @@ export function App({ backend: b, hw }: { backend: Backend; hw: DeviceManager | 
   }, [ready]);
   const onboarding = connected && ready && (!project || showOnboarding || !!backend.selectRequired);
   // D52: the Emulator tab exists while a virtual board is connected
-  const hidden: TabId[] = dm?.emulated ? [] : ["emulator"];
+  const hidden: TabId[] = dm.emulated ? [] : ["emulator"];
   const shown = visibleOpen(tabs, hidden);
   const chatVisible = connected && loggedIn && !!project && !onboarding && shown.includes("chat");
 
   // boards connect (and a granted real board auto-connects) only after the login (D51)
   useEffect(() => {
-    if (connected && loggedIn) hw?.init().catch((e) => console.warn("hardware init failed", e));
+    if (connected && loggedIn) hw.init().catch((e) => console.warn("hardware init failed", e));
   }, [hw, connected, loggedIn]);
 
   useEffect(() => {

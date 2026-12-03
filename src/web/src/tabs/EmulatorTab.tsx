@@ -46,13 +46,13 @@ const BTN_X = { left: -122, right: W + 122 };
 const BTN_W = 30;
 const BTN_H = 17;
 
-export function EmulatorTab({ hw }: { backend: Backend; hw: DeviceManager | null }) {
+export function EmulatorTab({ hw }: { backend: Backend; hw: DeviceManager }) {
   const { t } = useI18n();
   const dm = useDevice(hw);
-  const pins: EmulatorPins | null = dm?.emulatorPins ?? null;
+  const pins: EmulatorPins | null = dm.emulatorPins ?? null;
   const subscribe = useMemo(() => (pins ? (fn: () => void) => pins.subscribe(fn) : noSubscribe), [pins]);
   const state = useSyncExternalStore(subscribe, () => pins?.pins ?? NO_PINS);
-  const boardId = hw?.emulated?.board;
+  const boardId = hw.emulated?.board;
   const [saved, setSaved] = useState<SavedParts>(() => loadParts(boardId));
   const [, rerender] = useState(0);
   // push buttons held right now (not state: pointerup can come before the next render)

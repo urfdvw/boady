@@ -6,26 +6,20 @@ import type { DeviceManager, PortName } from "../hw/device";
 import { REPL_KEYS } from "../hw/replKeys";
 import { translateError, useI18n } from "../i18n";
 
-export function useDevice(dm: DeviceManager | null): DeviceManager | null {
-  useSyncExternalStore(dm ? dm.subscribe : () => () => {}, dm ? dm.getVersion : () => 0);
+export function useDevice(dm: DeviceManager): DeviceManager {
+  useSyncExternalStore(dm.subscribe, dm.getVersion);
   return dm;
 }
 
-function NoHw() {
-  const { t } = useI18n();
-  return <p className="muted">{t("device.noHw")}</p>;
-}
-
 // ------------------------------------------------------------------ Serial
-export function SerialTab({ backend, hw }: { backend: Backend; hw: DeviceManager | null }) {
+export function SerialTab({ backend, hw }: { backend: Backend; hw: DeviceManager }) {
   const { t, lang } = useI18n();
   const dm = useDevice(hw);
   const [port, setPort] = useState<PortName>("repl");
   const [err, setErr] = useState<string | null>(null);
-  const hasData = !!dm?.conns.data;
+  const hasData = !!dm.conns.data;
   const active: PortName = port === "data" && !hasData ? "repl" : port;
 
-  if (!dm) return <div className="tab-page placeholder"><h3>{t("serial.title")}</h3><NoHw /></div>;
   if (!dm.attached) return <div className="tab-page placeholder"><h3>{t("serial.title")}</h3><p>{t("serial.needBoard")}</p></div>;
 
   const agentLock = backend.state?.serial.lock[active] === "agent";
@@ -73,13 +67,13 @@ export function SerialTab({ backend, hw }: { backend: Backend; hw: DeviceManager
 // ------------------------------------------------------------------ Plot
 const COLORS = ["#2f6fde", "#e0663a", "#2c8a4b", "#b0408f", "#c48a10", "#16a3b8", "#6b5bd6", "#7a7a7a"];
 
-export function PlotTab({ hw }: { hw: DeviceManager | null }) {
+export function PlotTab({ hw }: { hw: DeviceManager }) {
   const { t } = useI18n();
   const dm = useDevice(hw);
   const [paused, setPaused] = useState(false);
   const [frozen, setFrozen] = useState<number[][]>([]);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const points = paused ? frozen : (dm?.plot.points ?? []);
+  const points = paused ? frozen : (dm.plot.points ?? []);
 
   useEffect(() => {
     const c = canvas.current;
@@ -128,7 +122,6 @@ export function PlotTab({ hw }: { hw: DeviceManager | null }) {
     }
   });
 
-  if (!dm) return <div className="tab-page placeholder"><h3>{t("tab.plot")}</h3><NoHw /></div>;
   const series = points.length ? Math.max(...points.map((p) => p.length)) : 0;
   return (
     <div className="tab-page plot">
@@ -281,7 +274,7 @@ export function LibraryTab({ backend }: { backend: Backend }) {
  * The connected board (real or virtual), its mirror and the last save. Connecting
  * happens on the connect screen (D51); "Disconnect" goes back to it.
  */
-export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager | null }) {
+export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager }) {
   const { t, lang } = useI18n();
   const dm = useDevice(hw);
   const st = backend.state;
@@ -311,9 +304,9 @@ export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager
 
   const ls = d?.last_sync;
   const unsaved = board?.status.length ?? 0;
-  const driveState = !dm?.drive ? t("device.driveNone") : dm.driveOk ? t("device.driveOk") : t("device.driveNoPerm");
-  const ports = dm ? (Object.keys(dm.conns) as PortName[]).map((p) => t(`serial.${p}` as any)).join(", ") : "";
-  const kind = !d?.attached ? null : d.virtual ? `${t("board.virtual")} · ${dm?.virtual?.name ?? d.virtual}` : t("board.real");
+  const driveState = !dm.drive ? t("device.driveNone") : dm.driveOk ? t("device.driveOk") : t("device.driveNoPerm");
+  const ports = (Object.keys(dm.conns) as PortName[]).map((p) => t(`serial.${p}` as any)).join(", ");
+  const kind = !d?.attached ? null : d.virtual ? `${t("board.virtual")} · ${dm.virtual?.name ?? d.virtual}` : t("board.real");
   const summary = (s: Record<string, unknown>) =>
     Object.entries(s)
       .map(([k, v]) => `${t(`device.sum.${k}` as any)} ${v}`)
@@ -336,7 +329,7 @@ export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager
           {row(t("device.unsaved"), String(unsaved))}
           {ls && row(t("device.lastSync"), t("device.syncSummary", { direction: t(`device.dir.${ls.direction}` as any), when: new Date(ls.time * 1000).toLocaleTimeString(lang), summary: summary(ls.summary) }))}
           {d?.error && <div className="notice error">{translateError(lang, d.error)}</div>}
-          {dm?.error && <div className="notice error">{translateError(lang, dm.error)}</div>}
+          {dm.error && <div className="notice error">{translateError(lang, dm.error)}</div>}
         </div>
         <div className="card-actions">
           <button className="btn" disabled={!!busy || !d?.uid || !st?.project} onClick={() => run("refresh", () => backend.action("board.refresh"), (r) => t("files.refreshed", { files: r.files ?? 0, unsaved: r.unsaved ?? 0 }))}>
@@ -349,12 +342,12 @@ export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager
           >
             <Upload size={14} /> {t("device.saveAll")}
           </button>
-          {dm?.attached && !dm.emulated && d?.runtime === "circuitpython" && !dm.conns.data && (
+          {dm.attached && !dm.emulated && d?.runtime === "circuitpython" && !dm.conns.data && (
             <button className="btn" onClick={() => dm.requestDataPort()}>
               {t("device.addData")}
             </button>
           )}
-          {dm?.attached && (
+          {dm.attached && (
             <button className="btn" disabled={!!busy} onClick={() => run("disconnect", () => dm.disconnect(false))}>
               {t("device.disconnect")}
             </button>
@@ -363,7 +356,7 @@ export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager
         </div>
       </div>
       {note && <div className={`notice ${note.ok ? "ok" : "error"}`}>{note.text}</div>}
-      {dm && d?.runtime === "circuitpython" && dm.caps.msc && !dm.emulated && (
+      {d?.runtime === "circuitpython" && dm.caps.msc && !dm.emulated && (
         <section>
           <h3>{t("device.drive")}</h3>
           <p className="muted small">{t("device.mscHelp")}</p>

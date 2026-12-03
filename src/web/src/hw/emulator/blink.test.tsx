@@ -26,7 +26,7 @@ const FIRMWARE = {
   circuitpython: "public/emulator/firmware/circuitpython-raspberry_pi_pico-10.3.2.uf2",
 } as const;
 
-/** The blink programs of the test project, one per runtime. */
+/** The blink programs (D45), one per runtime. */
 const BLINK = {
   micropython: {
     file: "main.py",

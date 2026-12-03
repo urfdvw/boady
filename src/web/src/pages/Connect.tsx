@@ -13,9 +13,9 @@ const boards = () => import("../hw/emulator/browser"); // loaded only when virtu
  * virtual board needs no identification) and, for CircuitPython, a way to write
  * its files found.
  */
-export function boardReady(backend: Backend, dm: DeviceManager | null): boolean {
+export function boardReady(backend: Backend, dm: DeviceManager): boolean {
   const d = backend.state?.device;
-  if (!dm?.attached || !d?.attached || !d.uid || d.identifying) return false;
+  if (!dm.attached || !d?.attached || !d.uid || d.identifying) return false;
   if (d.runtime === "circuitpython") return dm.fsMode === "serial" || dm.fsMode === "msc" || dm.fsMode === "switch";
   return true;
 }
@@ -25,15 +25,14 @@ export function boardReady(backend: Backend, dm: DeviceManager | null): boolean 
  * filesystem check, and the help page. Full page when the app starts; an overlay
  * (the tabs stay mounted underneath) when the board goes away mid-work.
  */
-export function Connect({ backend, hw, overlay = false, lost = overlay }: { backend: Backend; hw: DeviceManager | null; overlay?: boolean; lost?: boolean }) {
+export function Connect({ backend, hw, overlay = false, lost = overlay }: { backend: Backend; hw: DeviceManager; overlay?: boolean; lost?: boolean }) {
   const { t } = useI18n();
   const dm = useDevice(hw);
   const [mode, setMode] = useState<"choose" | "virtual">("choose");
   const d = backend.state?.device;
 
   let body;
-  if (!dm) body = <p className="muted">{t("device.noHw")}</p>;
-  else if (!dm.attached)
+  if (!dm.attached)
     body = mode === "virtual" ? <VirtualBoards dm={dm} onBack={() => setMode("choose")} /> : <Choose dm={dm} onVirtual={() => setMode("virtual")} />;
   else if (d?.error && !d.uid) body = <Failed backend={backend} dm={dm} />;
   else if (!d?.attached || !d.uid || d.identifying) body = <Waiting text={dm.emulated ? t("connect.starting") : t("connect.identifying")} dm={dm} />;

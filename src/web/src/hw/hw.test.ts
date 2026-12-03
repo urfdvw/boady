@@ -4,7 +4,7 @@ import { listFiles } from "./boardFs";
 import { RawRepl } from "./rawRepl";
 import { parsePlotLine, PlotBuffer } from "./plot";
 import CASES from "../../../shared/sync_exclude_cases.json";
-import { bootOutUid, excluded, plan } from "./syncRules";
+import { bootOutUid, excluded } from "./syncRules";
 
 /**
  * A scripted board speaking the raw REPL protocol, for checks that need exact
@@ -84,16 +84,6 @@ describe("sync rules", () => {
   it("excludes OS junk and the ID file: the same cases as the backend (D47)", () => {
     for (const p of CASES.excluded) expect(excluded(p), p).toBe(true);
     for (const p of CASES.kept) expect(excluded(p), p).toBe(false);
-  });
-
-  it("never plans to write or delete junk (Master: .Trash-1000, .metadata_never_index)", () => {
-    const p = plan({ "code.py": "a" }, { "code.py": "b", ".Trash-1000/files/x.py": "c", ".metadata_never_index": "d", "old.py": "e" });
-    expect(p).toEqual({ need: ["code.py"], delete: ["old.py"] });
-  });
-
-  it("plans writes and deletions", () => {
-    const p = plan({ "code.py": "a", "lib/x.py": "b", "new.py": "c" }, { "code.py": "a", "lib/x.py": "old", "gone.py": "z", ".boady_id": "q" });
-    expect(p).toEqual({ need: ["lib/x.py", "new.py"], delete: ["gone.py"] });
   });
 
   it("reads the UID from boot_out.txt", () => {

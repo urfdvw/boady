@@ -31,7 +31,7 @@ export function selectTwo(s: TabState, a: TabId, b: TabId): TabState {
   return { open: order([a, b]), recent: touch(touch(s.recent, a), b) };
 }
 
-/** ``hidden``: tabs not shown right now (the Emulator tab outside test projects). */
+/** ``hidden``: tabs not shown right now (the Emulator tab without a virtual board, D52). */
 export function selectWithModifier(s: TabState, tab: TabId, hidden: readonly TabId[] = []): TabState {
   const shown = visibleOpen(s, hidden);
   if (shown.length === 1 && shown[0] === tab) return s;
