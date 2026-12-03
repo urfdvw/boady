@@ -242,13 +242,16 @@ def test_remote_commands_parse_options_exactly(tmp_path):
         "git push --rep src/notes --all",
         "git fetch --refm main:x src/notes master:refs/heads/stolen",
         "git fetch --shallow-exc origin src/notes",
-        "git pull -j src/notes",  # pull's -j takes its value only attached
-        "git pull -rj src/notes",
+        "git pull -rS src/notes",  # pull's -S takes its value only attached
         "git push --no-repo=x src/notes",
         "git push --all=x src/notes",
         "git fetch -Z src/notes",
         "git push --repo",
     ):
+        assert hard_block("Bash", {"command": cmd}, root), cmd
+    # code review #52: pull hands a bare --jobs to fetch, which takes the next argument
+    (root / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/x/y.git\n[remote "1"]\n\turl = https://github.com/x/z.git\n')
+    for cmd in ("git pull -j 1 src/notes master", "git pull --jobs 1 src/notes master", "git pull --no-rebase -j 1 src/notes"):
         assert hard_block("Bash", {"command": cmd}, root), cmd
     (root / "origin").mkdir()  # a remote's name that is also a path in the project
     assert hard_block("Bash", {"command": "git fetch origin"}, root)

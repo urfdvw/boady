@@ -241,7 +241,9 @@ GIT_REMOTE_LONG = {
         **_FETCH_COMMON, "rebase": "o", "stat": "f", "log": "o", "signoff": "o", "squash": "f", "commit": "f",
         "edit": "f", "cleanup": "v", "ff": "f", "ff-only": "f", "verify": "f", "verify-signatures": "f",
         "autostash": "f", "strategy": "v", "strategy-option": "v", "gpg-sign": "o",
-        "allow-unrelated-histories": "f", "jobs": "o",
+        # pull's own --jobs takes its value only attached, but pull hands a bare --jobs to
+        # fetch, whose --jobs takes the next argument (code review #52)
+        "allow-unrelated-histories": "f", "jobs": "v",
     },
 }
 # Short options: letters taking the next argument as value (unless attached), letters
@@ -249,7 +251,7 @@ GIT_REMOTE_LONG = {
 GIT_REMOTE_SHORT = {
     "push": ("o", "", "vqdnfu46"),
     "fetch": ("jo", "", "vqafmtnpPku46"),
-    "pull": ("sXo", "rSj", "vqnaftpk46"),
+    "pull": ("sXoj", "rS", "vqnaftpk46"),
 }
 NET_SCHEMES = ("https://", "http://", "ssh://", "git://", "git+ssh://", "ssh+git://")
 _SCP = re.compile(r"^(?:[A-Za-z0-9._~-]+@)?[A-Za-z0-9][A-Za-z0-9.-]+:(?!:)")  # host:path (ssh)
