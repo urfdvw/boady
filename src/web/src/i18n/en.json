@@ -47,6 +47,7 @@
   "chat.permTitle": "Claude wants to use {tool}",
   "chat.device": "Board: {status}",
   "files.empty": "No files.",
+  "files.draftConflict": "{path} changed on disk while the Files tab was closed, and your last edits had not been written. Your edits are shown and not written: typing writes them over the disk version; opening the file again shows the disk version instead.",
   "files.binary": "Binary file ({size} bytes) — not shown.",
   "version.changes": "Changes",
   "version.noChanges": "No changes.",

@@ -117,6 +117,7 @@ it("a write flushed after a project switch names the project it was typed in (co
   const b = fake("files-c", disk);
   setOpen("files-c", { path: "src/code.py", file: { text: "v1" }, text: "typed in C", saved: "v1" });
   render(b);
+  await act(async () => sleep(10)); // the disk is still the version the draft was typed on (#59)
   b.state.project = { id: "files-d" }; // another project opened before the write went out
   roots.splice(0).forEach((f) => f()); // the tab closes: its pending write is flushed
   await act(async () => sleep(10));
@@ -144,5 +145,50 @@ it("a write that failed keeps the file open and its text; nothing goes to the bo
   await click(host, "other.py");
   expect(disk.text).toBe("typed");
   expect(editorText(host)).toBe("other");
+});
+
+it("reopening the tab shows the disk version, not the one from before it closed (code review #59)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-f", disk);
+  const host = render(b);
+  await click(host, "code.py");
+  expect(editorText(host)).toBe("v1");
+  roots.splice(0).forEach((f) => f()); // to the Chat tab
+  disk.text = "changed by Claude"; // no files.changed reaches a closed tab
+  const again = render(b);
+  await act(async () => sleep(10));
+  expect(editorText(again)).toBe("changed by Claude");
+  expect(b.writes).toEqual([]);
+});
+
+it("a draft is written only over the version it was typed on (code review #59)", async () => {
+  const disk = { text: "changed by Claude" };
+  const b = fake("files-g", disk);
+  setOpen("files-g", { path: "src/code.py", file: { text: "v1" }, text: "typed on v1", saved: "v1" });
+  const host = render(b);
+  await act(async () => sleep(600));
+  expect(b.writes).toEqual([]);
+  expect(disk.text).toBe("changed by Claude");
+  expect(editorText(host)).toBe("typed on v1");
+  expect(host.textContent).toContain("changed on disk while the Files tab was closed");
+  await click(host, "code.py"); // opening it again shows the disk version
+  expect(editorText(host)).toBe("changed by Claude");
+  expect(b.writes).toEqual([]);
+});
+
+it("typing just before closing is written, and is no draft when the tab comes back (code review #59)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-h", disk);
+  setOpen("files-h", { path: "src/code.py", file: { text: "v1" }, text: "typed", saved: "v1" });
+  render(b);
+  await act(async () => sleep(10)); // the draft's base is checked, its write is due in 400 ms
+  roots.splice(0).forEach((f) => f()); // closed before that: the pending write is flushed
+  await act(async () => sleep(10));
+  expect(disk.text).toBe("typed");
+  disk.text = "changed by Claude";
+  const again = render(b);
+  await act(async () => sleep(600));
+  expect(editorText(again)).toBe("changed by Claude");
+  expect(b.writes).toEqual(["typed"]);
 });
 

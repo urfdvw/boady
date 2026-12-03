@@ -47,6 +47,7 @@
   "chat.permTitle": "Claude 请求使用 {tool}",
   "chat.device": "板子：{status}",
   "files.empty": "没有文件。",
+  "files.draftConflict": "文件标签关闭期间 {path} 在磁盘上被改过，而您最后的编辑没有写入。现在显示的是您的编辑，尚未写入：继续输入会用它覆盖磁盘上的版本；重新打开这个文件则显示磁盘上的版本。",
   "files.binary": "二进制文件（{size} 字节），不显示。",
   "version.changes": "改动",
   "version.noChanges": "没有改动。",

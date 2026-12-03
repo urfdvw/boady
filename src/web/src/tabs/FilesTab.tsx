@@ -57,24 +57,59 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     return s;
   };
 
-  // a draft kept from before (tab closed while typing): write it now
+  // The file open before the tab was closed: while closed the tab heard of no change, so the
+  // disk is read again (code review #59). Without a draft the disk version is shown. A draft
+  // (a write that failed at closing) is written only over the version it was typed on; if
+  // the file changed meanwhile, the draft stays in the editor unwritten, with a note: typing
+  // writes it, opening the file again shows the disk version.
   useEffect(() => {
     if (!restored || restored.file.text === undefined) return;
-    const s = makeSaver(restored.path, restored.saved);
-    if (restored.text !== restored.saved) s.edit(restored.text);
+    const p = restored.path;
+    const draft = restored.text !== restored.saved ? restored.text : null;
+    const s = makeSaver(p, restored.saved);
+    const seq = ++live.current.seq;
+    backend
+      .action("file.read", { path: p })
+      .then((f: { text?: string }) => {
+        const now = live.current;
+        if (saver.current !== s || now.seq !== seq || now.path !== p || f.text === undefined || now.text !== restored.text) return;
+        const disk = f.text;
+        if (draft === null || disk === draft) {
+          if (s.onDisk(disk) === "replace" && disk !== now.text) {
+            setText(disk);
+            live.current.text = disk;
+          }
+        } else if (disk === restored.saved) {
+          s.edit(draft);
+        } else {
+          s.onDisk(disk);
+          setNote({ ok: false, text: t("files.draftConflict", { path: p }) });
+        }
+      })
+      .catch(() => {
+        /* gone: the tree update closes it */
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // closing the tab writes what is still pending
+  // the project the open file was stored for (the store is per project)
+  const storedFor = useRef<string | undefined>(projectId);
+  // closing the tab writes what is still pending; once written, the stored copy is no draft
   useEffect(
     () => () => {
-      void saver.current?.flush();
-      saver.current?.dispose();
+      const s = saver.current;
+      const pid = storedFor.current;
+      s?.dispose();
+      void s?.flush().then(() => {
+        const cur = getOpen(pid);
+        if (cur && !s.dirty && cur.text === s.written) setOpen(pid, { ...cur, saved: s.written });
+      });
     },
     [],
   );
 
   // keep the open file and the draft outside the component (survives tab switches)
   useEffect(() => {
+    storedFor.current = projectId;
     setOpen(projectId, path && file ? { path, file, text, saved: saver.current?.written ?? text } : null);
   });
 
