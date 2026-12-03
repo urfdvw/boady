@@ -338,6 +338,24 @@ async def test_a_circuitpython_board_changes_nothing_until_its_filesystem_step(e
     assert sel["reason"] == "unknown_board" and app.project is None
 
 
+async def test_a_failed_github_repository_is_reported_in_the_chat(env, fake_client, monkeypatch):
+    """Code review #12: the project page unmounts once the project is open, so the
+    GitHub error must reach the chat."""
+    from boady import projects
+
+    async def no_gh(root, name, private=True):
+        raise projects.ProjectError("gh_missing: gh is not installed")
+
+    monkeypatch.setattr(projects, "create_github_remote", no_gh)
+    app, client = env
+    ws = await connect(client, app.token)
+    await attach_virtual(ws, {})
+    await ws.wait(lambda m: m["type"] == "project.select_required")
+    r = await ws.action("project.create", {"name": "gh", "github": True}, "c")
+    assert r["ok"] and "gh_missing" in r["result"]["github_error"]
+    assert any(i["kind"] == "notice" and i["text"].startswith("github_failed: gh_missing") for i in app.session.items)
+
+
 async def test_a_filesystem_update_keeps_the_channel(env, fake_client):
     app, client = env
     ws = await connect(client, app.token)

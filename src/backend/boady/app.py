@@ -603,6 +603,9 @@ class App:
                 except projects.ProjectError as e:
                     out["github_error"] = str(e)
             await self.open_project(proj.id)
+            if "github_error" in out:
+                # the project page is gone by now: the chat keeps the message (code review #12)
+                await self.notice(f"github_failed: {out['github_error']}", "error")
             await self.project_ready()
             return out
         if name == "project.clone":

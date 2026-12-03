@@ -365,5 +365,6 @@
   "connect.openHelp": "项目「{name}」已打开。连接板子即可继续；连上另一块板子会关闭它。",
   "version.push": "推送",
   "version.pushed": "已推送。",
-  "login.recheck": "重新检查"
+  "login.recheck": "重新检查",
+  "notice.github_failed": "项目已建立，但 GitHub 仓库没有建成：{msg}。可以在版本标签里用「发布到 GitHub」重试。"
 }

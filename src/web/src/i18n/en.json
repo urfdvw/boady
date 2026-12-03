@@ -365,5 +365,6 @@
   "connect.openHelp": "Project \"{name}\" is open. Connect a board to continue; another board closes it.",
   "version.push": "Push",
   "version.pushed": "Pushed.",
-  "login.recheck": "Check again"
+  "login.recheck": "Check again",
+  "notice.github_failed": "The project was created, but its GitHub repository was not: {msg}. Use Publish to GitHub in the Version tab to try again."
 }
