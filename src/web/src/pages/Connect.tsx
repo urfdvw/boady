@@ -80,7 +80,7 @@ function Waiting({ text, dm }: { text: string; dm: DeviceManager }) {
     <div className="connect-wait">
       <span className="spinner" /> <span>{text}</span>
       <div className="button-row">
-        <button className="btn" onClick={() => dm.disconnect(false)}>
+        <button className="btn" onClick={() => dm.disconnect()}>
           {t("device.disconnect")}
         </button>
       </div>
@@ -97,7 +97,7 @@ function Failed({ backend, dm }: { backend: Backend; dm: DeviceManager }) {
         <button className="btn primary" onClick={() => dm.retryIdentify()}>
           {t("connect.retry")}
         </button>
-        <button className="btn" onClick={() => dm.disconnect(false)}>
+        <button className="btn" onClick={() => dm.disconnect()}>
           {t("device.disconnect")}
         </button>
       </div>
@@ -159,7 +159,7 @@ function FsCheck({ dm }: { dm: DeviceManager }) {
           <button className="btn primary" onClick={check}>
             {t("connect.retry")}
           </button>
-          <button className="btn" onClick={() => dm.disconnect(false)}>
+          <button className="btn" onClick={() => dm.disconnect()}>
             {t("device.disconnect")}
           </button>
         </div>
@@ -198,7 +198,7 @@ function Help({ dm }: { dm: DeviceManager }) {
       </ol>
       <p className="muted small">{t("connect.help.undo")}</p>
       <div className="button-row">
-        <button className="btn primary" onClick={() => dm.disconnect(false)}>
+        <button className="btn primary" onClick={() => dm.disconnect()}>
           {t("connect.reconnect")}
         </button>
       </div>

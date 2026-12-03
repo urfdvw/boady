@@ -125,7 +125,7 @@ export class DeviceManager implements Hardware {
     navigator.serial.addEventListener("connect", () => this.autoConnect());
     navigator.serial.addEventListener("disconnect", (e: Event) => {
       const port = (e as any).target as SerialPort;
-      if (Object.values(this.conns).some((c) => c?.port === port)) this.disconnect(false);
+      if (Object.values(this.conns).some((c) => c?.port === port)) this.disconnect();
     });
     await this.autoConnect();
   }
@@ -160,11 +160,11 @@ export class DeviceManager implements Hardware {
    * here (``sys.implementation``) and returned, for the caller to keep.
    */
   async connectEmulator(link: SerialLink, info: VirtualInfo): Promise<VirtualInfo> {
-    await this.disconnect(true);
+    await this.disconnect();
     this.chosen = [];
     this.conns = { repl: link };
     link.onData = (b) => this.onData("repl", b);
-    link.onLost = () => this.disconnect(false);
+    link.onLost = () => this.disconnect();
     link.onSaveError = (err) => {
       if (this.conns.repl !== link || this.error === err) return;
       if (err || this.error?.startsWith("flash_not_saved")) {
@@ -179,7 +179,7 @@ export class DeviceManager implements Hardware {
         if (found.runtime !== info.runtime) throw new Error(`uf2_runtime_mismatch: ${found.runtime}`);
         info = { ...info, version: found.version, mpy: found.mpy };
       } catch (e) {
-        await this.disconnect(true);
+        await this.disconnect();
         throw e;
       }
     }
@@ -258,7 +258,7 @@ export class DeviceManager implements Hardware {
       return; // chooser cancelled
     }
     this.chosen = [port];
-    await this.disconnect(true);
+    await this.disconnect();
     await this.autoConnect();
   }
 
@@ -276,7 +276,7 @@ export class DeviceManager implements Hardware {
     }
     if (port === replPort) return;
     this.chosen = [replPort, port];
-    await this.disconnect(true);
+    await this.disconnect();
     await this.autoConnect();
   }
 
@@ -303,7 +303,7 @@ export class DeviceManager implements Hardware {
         const c = this.conns[name];
         if (!c) continue;
         c.onData = (b) => this.onData(name, b);
-        c.onLost = () => this.disconnect(false);
+        c.onLost = () => this.disconnect();
       }
       this.error = null;
       this.announce();
@@ -328,10 +328,10 @@ export class DeviceManager implements Hardware {
 
   /** Hardware.release: the window was replaced by another one. */
   release(): void {
-    void this.disconnect(true);
+    void this.disconnect();
   }
 
-  async disconnect(silent: boolean): Promise<void> {
+  async disconnect(): Promise<void> {
     const conns = Object.values(this.conns).filter(Boolean) as PortConn[];
     if (!conns.length) return;
     this.conns = {};
@@ -339,7 +339,7 @@ export class DeviceManager implements Hardware {
     this.virtual = null;
     this.fsMode = null;
     for (const c of conns) await c.close();
-    if (!silent || this.sink) this.sink?.send({ type: "device.detached" });
+    this.sink?.send({ type: "device.detached" });
     this.bump();
   }
 

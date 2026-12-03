@@ -192,6 +192,6 @@ it(`virtual ${type} board end to end`, async () => {
       console.log(`[e2e] board printed ${JSON.stringify(expectText)}`);
     }
   }
-  await dm.disconnect(false);
+  await dm.disconnect();
   pico.stop();
 }, 1200000);

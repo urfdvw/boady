@@ -130,15 +130,6 @@ export function checkFirmware(bytes: Uint8Array, name: string): Uint8Array {
   return bytes;
 }
 
-/** .mpy version of a firmware version (MicroPython 1.20+ and CircuitPython 9+: 6; older: 5). */
-export function mpyFor(runtime: Runtime, version: string): number | null {
-  const m = /^(\d+)\.(\d+)/.exec(version);
-  if (!m) return null;
-  const [maj, min] = [Number(m[1]), Number(m[2])];
-  if (runtime === "micropython") return maj > 1 || min >= 20 ? 6 : min >= 12 ? 5 : null;
-  return maj >= 9 ? 6 : maj >= 7 ? 5 : null;
-}
-
 // ---- IndexedDB: the list of virtual boards, their flash and uploaded firmware ----
 const DB = "boady-virtual-boards";
 const STORES = ["boards", "flash", "firmware"] as const;
@@ -185,10 +176,6 @@ export const fromHex = (h: string): Uint8Array => Uint8Array.from(h.match(/../g)
 export async function listBoards(): Promise<VirtualBoard[]> {
   const all = await idb<VirtualBoard[]>("boards", "readonly", (s) => s.getAll() as IDBRequest<VirtualBoard[]>);
   return all.sort((a, b) => a.created - b.created);
-}
-
-export async function getBoard(id: string): Promise<VirtualBoard | undefined> {
-  return idb<VirtualBoard | undefined>("boards", "readonly", (s) => s.get(id));
 }
 
 export async function putBoard(b: VirtualBoard): Promise<void> {

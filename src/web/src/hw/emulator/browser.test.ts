@@ -2,7 +2,7 @@
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
 import "fake-indexeddb/auto";
-import { checkFirmware, createBoard, deleteBoard, fromHex, getBoard, listBoards, loadFlash, mpyFor, putBoard, saveFlash, startBoard, toHex, WorkerHost, type WorkerLike } from "./browser";
+import { checkFirmware, createBoard, deleteBoard, fromHex, listBoards, loadFlash, putBoard, saveFlash, startBoard, toHex, WorkerHost, type WorkerLike } from "./browser";
 import { loadParts, storeParts } from "./parts";
 import { EmulatorLink } from "./link";
 
@@ -90,13 +90,6 @@ describe("browser emulator failures (review 3, finding 5)", () => {
     }
   });
 
-  it("knows the .mpy version of a firmware version", () => {
-    expect(mpyFor("micropython", "1.29.0")).toBe(6);
-    expect(mpyFor("micropython", "1.19.1")).toBe(5);
-    expect(mpyFor("circuitpython", "10.3.2")).toBe(6);
-    expect(mpyFor("circuitpython", "8.2.10")).toBe(5);
-    expect(mpyFor("circuitpython", "x")).toBeNull();
-  });
 });
 
 describe("virtual boards in IndexedDB (D52)", () => {
@@ -112,7 +105,7 @@ describe("virtual boards in IndexedDB (D52)", () => {
     expect([b.version, b.mpy, b.firmware, b.firmwareLabel]).toEqual([null, null, "uf2", "my.uf2"]);
     expect((await listBoards()).map((x) => x.id)).toEqual(expect.arrayContaining([a.id, b.id]));
     await putBoard({ ...b, version: "1.29.0", mpy: 6 });
-    expect((await getBoard(b.id))?.version).toBe("1.29.0");
+    expect((await listBoards()).find((x) => x.id === b.id)?.version).toBe("1.29.0");
     await expect(createBoard({ name: "  ", runtime: "micropython" })).rejects.toThrow("invalid_board_name");
     await expect(createBoard({ name: "bad", runtime: "micropython", uf2: { bytes: new Uint8Array(10), name: "x.uf2" } })).rejects.toThrow("not_uf2");
     expect(toHex(fromHex(a.uid))).toBe(a.uid);
@@ -129,7 +122,7 @@ describe("virtual boards in IndexedDB (D52)", () => {
     expect((await loadFlash(b.id))![12345]).toBe(9);
     storeParts(a.id, { parts: { 14: { button: "toggle", drive: "low", led: "activeHigh" } }, on: [14] }, storage);
     await deleteBoard(a.id, storage);
-    expect(await getBoard(a.id)).toBeUndefined();
+    expect((await listBoards()).some((x) => x.id === a.id)).toBe(false);
     expect(await loadFlash(a.id)).toBeUndefined();
     expect(loadParts(a.id, storage)).toEqual({ parts: {}, on: [] });
     expect((await loadFlash(b.id))![12345]).toBe(9);

@@ -348,7 +348,7 @@ export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager
             </button>
           )}
           {dm.attached && (
-            <button className="btn" disabled={!!busy} onClick={() => run("disconnect", () => dm.disconnect(false))}>
+            <button className="btn" disabled={!!busy} onClick={() => run("disconnect", () => dm.disconnect())}>
               {t("device.disconnect")}
             </button>
           )}

@@ -217,6 +217,6 @@ describe("CircuitPython filesystem check (D51)", () => {
     const host = render(cpBoard(), dm);
     expect(host.textContent).toContain("boot.py");
     act(() => ([...host.querySelectorAll("button")].find((x) => x.textContent === "Reconnect") as HTMLElement).click());
-    expect(dm.disconnect).toHaveBeenCalledWith(false);
+    expect(dm.disconnect).toHaveBeenCalled();
   });
 });

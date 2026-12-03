@@ -48,8 +48,7 @@ class ProjectTable:
         data = read_json(self.file, {"projects": []})
         self._projects = {}
         for raw in data.get("projects", []):
-            known = {k: raw[k] for k in Project.__dataclass_fields__ if k in raw}
-            p = Project(**known)
+            p = Project(**raw)
             self._projects[p.id] = p
 
     def save(self) -> None:

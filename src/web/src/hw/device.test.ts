@@ -226,7 +226,7 @@ describe("connect flow steps (D51, D52)", () => {
     expect(att.virtual).toEqual({ id: "vb-1", uid: "0102030405060708", runtime: "micropython", version: "1.29.0", mpy: 6 });
     expect(dm.virtual?.name).toBe("pico");
     dm.setFs("serial");
-    await dm.disconnect(false);
+    await dm.disconnect();
     expect(closed).toBe(true);
     expect(dm.virtual).toBeNull();
     expect(dm.fsMode).toBeNull();

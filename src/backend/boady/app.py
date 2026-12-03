@@ -48,7 +48,6 @@ class App:
         self.token = pairing.load_or_create_token(paths.token_file)
         self.table = ProjectTable(paths.table_file)
         self.prefs: dict[str, Any] = read_json(paths.prefs_file, {"language": "en"})
-        self.prefs.pop("last_project", None)  # the app never reopens a project by itself (D51)
         self.client_factory = client_factory
         self.conn: Connection | None = None
         self.bridge = HardwareBridge()
