@@ -168,9 +168,14 @@ def _check_spellings(need: list[str], delete: list[str], board: dict[str, str]) 
     file, and deleting the old spelling later deletes both (code review #41). Refused
     unless both spellings are saved together (the deletion runs first)."""
     staying: dict[str, list[str]] = {}
+    folders: dict[str, set[str]] = {}  # the folders of staying files, by key (code review #63)
     for q in board:
         if q not in delete:
             staying.setdefault(sync.name_key(q), []).append(q)
+            parts = q.split("/")
+            for i in range(1, len(parts)):
+                d = "/".join(parts[:i])
+                folders.setdefault(sync.name_key(d), set()).add(d)
     seen: dict[str, str] = {}
     for p in need:
         if p in board:
@@ -179,6 +184,13 @@ def _check_spellings(need: list[str], delete: list[str], board: dict[str, str]) 
         other = [q for q in staying.get(key, []) if q != p] or ([seen[key]] if key in seen else [])
         if other:
             raise HardwareError(f"save_case_collision: {p} and {other[0]}")
+        # a folder of another spelling that stays: lib/a.py would land in Lib/ on the board
+        parts = p.split("/")
+        for i in range(1, len(parts)):
+            d = "/".join(parts[:i])
+            spelled = sorted(folders.get(sync.name_key(d), set()) - {d})
+            if spelled:
+                raise HardwareError(f"save_case_collision: {d} and {spelled[0]}")
         seen[key] = p
 
 

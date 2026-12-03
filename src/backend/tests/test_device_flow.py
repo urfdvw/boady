@@ -482,3 +482,11 @@ async def test_saving_one_spelling_of_a_renamed_file_is_refused(env, board):
     assert res["ok"], res
     assert res["result"]["deleted"] == ["code.py"] and res["result"]["written"] == ["Code.py"]
     assert unsaved(app) == {"CIRCUIT.md": "local_only"}
+
+
+def test_a_new_file_in_a_folder_of_another_spelling_is_refused():
+    """Code review #63 (save side): lib/a.py lands in Lib/ on a FAT board while Lib/b.py stays."""
+    board = {"Lib/a.py": "h1", "Lib/b.py": "h2"}
+    with pytest.raises(mcp_tools.HardwareError, match="save_case_collision: lib and Lib"):
+        mcp_tools._check_spellings(["lib/a.py"], ["Lib/a.py"], board)
+    mcp_tools._check_spellings(["lib/a.py", "lib/b.py"], ["Lib/a.py", "Lib/b.py"], board)  # the whole folder renamed

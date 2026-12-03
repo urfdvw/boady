@@ -173,3 +173,24 @@ def test_partial_pull_counts_files_boady_never_syncs(tmp_path):
         sync.apply_paths(src, {"data": b64(b"file")}, ["data", "local.py"])
     assert (src / "local.py").exists()
 
+
+def test_partial_pull_renames_by_case_within_one_batch(tmp_path):
+    """Code review #63: local Code.py, board code.py: the old spelling is deleted by the
+    same batch, so the new one is no other spelling of anything left."""
+    src = tmp_path / "src"
+    (src / "Lib").mkdir(parents=True)
+    (src / "Code.py").write_text("local")
+    (src / "Lib" / "a.py").write_text("a")
+    res = sync.apply_paths(src, {"code.py": b64(b"board"), "lib/a.py": b64(b"a")}, ["Code.py", "code.py", "Lib/a.py", "lib/a.py"])
+    assert sorted(res["deleted"]) == ["Code.py", "Lib/a.py"]
+    assert sorted(x.name for x in src.iterdir()) == ["code.py", "lib"] and (src / "code.py").read_text() == "board"
+    # the old spelling is not part of the batch, or something is left in the old folder
+    (src / "Main.py").write_text("keep")
+    (src / "lib" / ".DS_Store").write_text("j")
+    with pytest.raises(ValueError, match="different spelling"):
+        sync.apply_paths(src, {"main.py": b64(b"b")}, ["main.py"])
+    (src / "lib").rename(src / "Lib")
+    with pytest.raises(ValueError, match="different spelling"):
+        sync.apply_paths(src, {"lib/a.py": b64(b"b")}, ["Lib/a.py", "lib/a.py"])
+    assert (src / "Main.py").read_text() == "keep" and (src / "Lib" / "a.py").exists()
+

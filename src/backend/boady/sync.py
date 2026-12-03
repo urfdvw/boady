@@ -179,24 +179,26 @@ def apply_paths(src: Path, board_files: dict[str, str], paths: list[str]) -> dic
     bad = [p for p in paths if canonical_rel(p) is None]
     if bad:
         raise ValueError(f"not a canonical path: {bad[0]!r}")
+    board = {k.strip("/"): v for k, v in board_files.items()}
+    gone = {rel for rel in paths if rel not in board}
+    # Spellings are checked against what is left once the batch's deletions are done, so a
+    # rename that only changes case (local Code.py, board code.py) works (code review #63).
     for p in paths:
         alias = case_alias(src, p)
-        if alias:
+        if alias and any(f not in gone for f in _entries(src, alias)):
             raise ValueError(f"{p!r} would reach {alias!r} (different spelling); use the exact name")
     fold_case, fold_unicode = case_insensitive(src), normalization_insensitive(src)
     if fold_case or fold_unicode:
-        clashes = case_collisions(list(paths), fold_case, fold_unicode)
+        clashes = case_collisions([rel for rel in paths if rel not in gone], fold_case, fold_unicode)
         if clashes:
             a, b = clashes[0]
             raise ValueError(f"case_collision: {a!r} and {b!r} would be one file on this computer, which cannot keep both; rename one on the board")
-    board = {k.strip("/"): v for k, v in board_files.items()}
     for rel in paths:
         _safe_target(src, rel)
         if _through_link(src, rel):
             raise ValueError(f"refusing a path through a symlink: {rel}")
     deletions = [rel for rel in paths if rel not in board]
     writes = [rel for rel in paths if rel in board]
-    gone = set(deletions)
     local = src_files(src)
     for rel in writes:
         target = src / rel
