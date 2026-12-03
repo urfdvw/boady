@@ -121,6 +121,9 @@ def _expands(command: str) -> bool:
 
 
 def _leaves(root: Path, a: str) -> bool:
+    if a.lower().startswith("file:"):  # a local repository URL is a path (code review #3)
+        path = re.sub(r"^file:(//[^/]*)?", "", a, flags=re.I)
+        return not path.startswith("/") or not _inside(root, path)
     if a.startswith("/") or a.startswith("~") or ".." in Path(a).parts:
         return not _inside(root, a)
     # a relative name that exists counts by where it really leads (a link to outside)
