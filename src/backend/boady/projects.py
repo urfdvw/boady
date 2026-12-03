@@ -143,8 +143,17 @@ async def clone(projects_dir: Path, url: str, taken: set[str], board_runtime: st
     url = (url or "").strip()
     if not url or url.startswith("-") or any(c in url for c in "\n\r\0 "):
         raise ProjectError("invalid_url")
-    name = unique_name(projects_dir, name_from_url(url), taken)
-    root = projects_dir / name
+    # the folder is claimed before the first await: a clone running at the same time
+    # picks another one, and a failure removes only this clone's folder (code review #62)
+    projects_dir.mkdir(parents=True, exist_ok=True)
+    while True:
+        name = unique_name(projects_dir, name_from_url(url), taken)
+        root = projects_dir / name
+        try:
+            root.mkdir()
+            break
+        except FileExistsError:
+            continue
     try:
         await run(["git", "clone", "-q", "--", url, str(root)], check=True, timeout=900)
     except ProcError as e:
