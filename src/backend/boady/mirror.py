@@ -100,6 +100,13 @@ class Mirror:
                 files[rel] = self._put(data)
         self._write_meta(files, board_uid, True)
 
+    def set_complete(self, complete: bool) -> None:
+        """Mark whether the mirror is trusted to equal the board. A save marks it
+        untrusted while it runs: a save that fails halfway leaves the board partly
+        written, and only a new read can tell what is on it (code review #4)."""
+        meta = self.meta()
+        self._write_meta(meta.get("files") or {}, meta.get("board_uid"), complete)
+
     def apply_written(self, written: dict[str, bytes], deleted: list[str], board_uid: str | None) -> None:
         """A save wrote ``written`` and deleted ``deleted`` on the board (already verified)."""
         meta = self.meta()

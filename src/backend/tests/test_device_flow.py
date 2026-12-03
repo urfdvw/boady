@@ -312,3 +312,26 @@ async def test_a_started_save_never_continues_for_another_board(env, board):
     with pytest.raises(Exception):
         await task
     assert app.mirror().files() == before
+
+
+async def test_a_save_that_fails_halfway_leaves_the_mirror_stale(env, board):
+    """Code review #4: the board may be partly written; until it is read again the
+    mirror must not be trusted (no save or discard from it)."""
+    app, client = env
+    ws = await connect(client, app.token)
+    await project_on_real_board(ws, {"code.py": b"A0", "b.py": b"B0"})
+    ws.board = None
+    (app.project.path / "src" / "code.py").write_text("A1")
+    (app.project.path / "src" / "b.py").write_text("B1")
+    task = asyncio.create_task(mcp_tools.save_to_device(app.tool_ctx))
+    apply = await ws.wait(lambda m: m["type"] == "hw.request" and m["op"] == "fs.apply", timeout=10)
+    await ws.send({"type": "hw.response", "id": apply["id"], "ok": False, "error": "verify_failed: b.py"})
+    with pytest.raises(Exception):
+        await task
+    assert app.mirror().meta()["complete"] is False
+    with pytest.raises(mcp_tools.HardwareError, match="refresh_needed"):
+        await mcp_tools.save_to_device(app.tool_ctx)
+    with pytest.raises(mcp_tools.HardwareError, match="refresh_needed"):
+        await mcp_tools.discard_changes(app.tool_ctx, ["code.py"])
+    st = await ws.wait(lambda m: m["type"] == "state" and m["board"]["stale"], timeout=10)
+    assert st

@@ -223,11 +223,17 @@ async def save_to_device(ctx: ToolContext, paths: list[str] | None = None) -> di
     if not need and not delete:
         return {"written": [], "deleted": [], "since": since, "unsaved": len(unsaved)}
     files = {rel: base64.b64encode(snap[rel]).decode() for rel in need}
-    res = await ctx.bridge.request("fs.apply", {"files": files, "delete": delete}, timeout=600) or {}
-    still()  # the mirror belongs to the board the files went to
+    m.set_complete(False)  # until the save is known to have finished (code review #4)
+    try:
+        res = await ctx.bridge.request("fs.apply", {"files": files, "delete": delete}, timeout=600) or {}
+        still()  # the mirror belongs to the board the files went to
+    except BaseException:
+        await ctx.on_mirror_changed()  # the page shows the mirror as stale
+        raise
     written = [p for p in res.get("written", need) if p in snap]
     deleted = [p for p in res.get("deleted", delete) if p in board]
     m.apply_written({p: snap[p] for p in written}, deleted, ctx.bridge.device.uid)
+    m.set_complete(True)
     out: dict[str, Any] = {"written": written, "deleted": deleted, "since": since}
     for k in ("channel", "restarted", "note"):
         if k in res:
