@@ -49,5 +49,7 @@ export function translateNotice(lang: Lang, text: string): string {
       return text;
     }
   }
+  // a notice that carries a backend error ("github_failed: gh_missing: ...") translates it too
+  if (m[1] === "github_failed") return translate(lang, "notice.github_failed", { msg: translateError(lang, rest) });
   return translate(lang, `notice.${m[1]}`, { msg: rest });
 }

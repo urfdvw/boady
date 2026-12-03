@@ -32,6 +32,10 @@ describe("i18n", () => {
   it("translates backend notices (review 10, coverage)", () => {
     expect(translateNotice("en", 'mirror_refreshed: {"files": 4, "unsaved": 2}')).toBe("Board read: 4 files, 2 unsaved.");
     expect(translateNotice("en", "mirror_refreshed: not json")).toBe("mirror_refreshed: not json");
+    // the error inside a notice is translated too (code review #18)
+    const zh = translateNotice("zh", "github_failed: gh_missing: install the GitHub CLI (gh) and run `gh auth login`");
+    expect(zh).toContain("没有安装 GitHub 命令行工具");
+    expect(zh).toContain("项目已建立");
     expect(translateNotice("en", "refresh_failed: Device not connected.")).toBe("Could not read the board: Device not connected.");
     expect(translateNotice("zh", 'mirror_refreshed: {"files": 1, "unsaved": 0}')).toBe(translate("zh", "notice.mirror_refreshed", { files: 1, unsaved: 0 }));
     expect(translateNotice("en", "Claude Code could not start: boom")).toBe("Claude Code could not start: boom"); // unknown: as is
