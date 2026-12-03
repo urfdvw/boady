@@ -249,7 +249,24 @@ def _local_repo_arg(root: Path, sub: str, argv: list[str]) -> bool:
     return False
 
 
+def _readings(a: str) -> list[str]:
+    """Every way git may take ``a`` as a path: as written (after ``--``, or the value of
+    the option before it), without its leading dashes, a ``--x=value`` value, and every
+    rest of a short-option cluster (``-qF/etc/x`` is ``-q -F /etc/x``; code review #38)."""
+    out = [a]
+    if a.startswith("--"):
+        name, eq, value = a.partition("=")
+        out.append(a[2:])
+        if eq:
+            out.append(value)
+    elif a.startswith("-"):
+        out.extend(a[i:] for i in range(1, len(a)))
+    return out
+
+
 def _args_leave_root(argv: list[str], root: Path) -> bool:
+    """Any argument that git could read as a path outside the project or into a ``.git``.
+    Only the values of text options (messages, patterns, formats) are not paths."""
     text = GIT_TEXT_OPTS.get(argv[1], set()) if argv[0] == "git" and len(argv) > 1 else set()
     skip = False
     for a in argv[1:]:
@@ -259,18 +276,11 @@ def _args_leave_root(argv: list[str], root: Path) -> bool:
         if a in text:
             skip = True
             continue
-        if a.startswith("--"):
-            name, eq, value = a.partition("=")
-            if eq and name not in text and _bad_target(root, value):  # --x=/elsewhere
-                return True
+        if a.startswith("--") and a.partition("=")[0] in text:  # --message=text
             continue
-        if a.startswith("-") and len(a) > 2:
-            if a[:2] in text:  # -m"text"
-                continue
-            if _bad_target(root, a[2:]):  # -O/elsewhere
-                return True
+        if a.startswith("-") and not a.startswith("--") and len(a) > 2 and a[:2] in text:  # -m"text"
             continue
-        if not a.startswith("-") and _bad_target(root, a):
+        if any(_bad_target(root, r) for r in _readings(a)):
             return True
     return False
 

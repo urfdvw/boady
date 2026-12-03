@@ -316,3 +316,26 @@ def test_paths_and_shell_expansions_cannot_reach_outside(tmp_path):
         assert hard_block("Bash", bash(cmd), root), cmd
     for cmd in ("git diff -- 'src/*.py'", "git log -1 --format='%H $x'", "git show HEAD@{1}", "git log --oneline -n 3"):
         assert hard_block("Bash", bash(cmd), root) is None, cmd
+
+
+def test_dash_arguments_are_paths_too(tmp_path):
+    """Code review #38: git takes an argument after ``--``, the value of an option and the
+    rest of a short cluster as paths, whatever they start with."""
+    root = tmp_path / "proj"
+    (root / ".git").mkdir(parents=True)
+    (root / "--x").mkdir()
+    (root / "src").mkdir()
+    for cmd in (
+        "git mv -f -- cfg.txt --x/../.git/config",
+        "git mv -f cfg.txt --x/../.git/hooks/pre-commit",
+        "git commit --allow-empty -qF/etc/hostname",
+        "git commit -F --x/../../secret",
+        "git tag -aF/etc/hostname v1",
+        "git diff --no-index -- --x/../../secret README.md",
+        "git checkout HEAD -- --x/../.git/config",
+    ):
+        assert hard_block("Bash", {"command": cmd}, root), cmd
+    for cmd in ("git commit -m 'fix ../x and -q'", "git commit -qm done", "git log --oneline -n5", "git diff HEAD~1..HEAD -- src",
+                "git commit --message=/etc/is/text", "git log --format=%h..%s", "git mv -f -- a.py src/b.py"):
+        assert hard_block("Bash", {"command": cmd}, root) is None, cmd
+
