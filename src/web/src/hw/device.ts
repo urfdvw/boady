@@ -466,11 +466,13 @@ export class DeviceManager implements Hardware {
     this.bump();
   }
 
-  /** MSC only for CircuitPython, a granted drive, and a matching boot_out.txt UID. */
+  /** MSC only when the connect flow chose the drive (D60), it is still granted and its
+   * boot_out.txt names this board. A remembered drive is not used once the board's
+   * filesystem is writable over serial (the drive is then read-only; code review #5). */
   async pickChannel(): Promise<"msc" | "serial"> {
     const st = this.sink?.state();
     let ch: "msc" | "serial" = "serial";
-    if (!this.emulated && st?.project?.type === "circuitpython" && this.drive && st.device.uid) {
+    if (this.fsMode === "msc" && !this.emulated && st?.project?.type === "circuitpython" && this.drive && st.device.uid) {
       this.driveOk = await msc.hasPermission(this.drive).catch(() => false);
       if (this.driveOk) {
         const uid = bootOutUid((await msc.readText(this.drive, "boot_out.txt")) ?? "");

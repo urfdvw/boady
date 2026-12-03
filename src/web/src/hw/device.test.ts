@@ -120,7 +120,8 @@ describe("review fixes", () => {
   });
 });
 
-function withDrive(dm: DeviceManager) {
+function withDrive(dm: DeviceManager, fs: "msc" | "serial" = "msc") {
+  dm.setFs(fs);
   const root = new FakeDir();
   root.children.set("boot_out.txt", new FakeFile("boot_out.txt", utf8("UID:ABCD\n")));
   for (const n of ["a.py", "b.py", "c.py"]) root.children.set(n, new FakeFile(n, utf8(n)));
@@ -171,6 +172,18 @@ describe("MSC lock", () => {
     expect(dm.busy).toBeNull();
     expect(state.sent).toContain("supervisor.runtime.autoreload=False");
     expect(state.sent).toContain("supervisor.runtime.autoreload=True");
+  });
+});
+
+describe("channel follows the connect flow's filesystem access (code review #5)", () => {
+  it("a remembered drive is not used once the board is writable over serial", async () => {
+    const { dm, sent } = setup();
+    fakeCircuitPython(dm, { hashlib: true });
+    withDrive(dm, "serial");
+    expect(await dm.pickChannel()).toBe("serial");
+    dm.setFs("msc");
+    expect(await dm.pickChannel()).toBe("msc");
+    expect(sent.filter((m) => m.type === "device.update" && "channel" in m).map((m) => m.channel).at(-1)).toBe("msc");
   });
 });
 
