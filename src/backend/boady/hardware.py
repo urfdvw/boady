@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from typing import Any, Awaitable, Callable
 
@@ -47,11 +48,17 @@ class DeviceState:
         return asdict(self)
 
 
+# Set while an agent tool runs: its board requests belong to the turn, and Stop withdraws
+# only those, never the user's own save or the read on connect (code review #43).
+TURN_REQUEST: ContextVar[bool] = ContextVar("boady_turn_request", default=False)
+
+
 class HardwareBridge:
     def __init__(self) -> None:
         self._send: Send | None = None
         self._ids = itertools.count(1)
         self._pending: dict[str, asyncio.Future] = {}
+        self._turn_ids: set[str] = set()
         self.device = DeviceState()
         self.buffers = {p: RingBuffer(SERIAL_BUFFER_BYTES) for p in PORTS}
         # serial write lock owner per port: None | "agent"
@@ -78,6 +85,8 @@ class HardwareBridge:
         rid = f"hw{next(self._ids)}"
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
+        if TURN_REQUEST.get():
+            self._turn_ids.add(rid)
         try:
             await self._send({"type": "hw.request", "id": rid, "op": op, "params": params or {}, "timeout_ms": int(timeout * 1000)})
             return await asyncio.wait_for(fut, timeout)
@@ -86,6 +95,7 @@ class HardwareBridge:
             raise HardwareError(f"Hardware request '{op}' timed out after {timeout:.0f}s.")
         finally:
             self._pending.pop(rid, None)
+            self._turn_ids.discard(rid)
 
     def handle_response(self, msg: dict[str, Any]) -> None:
         fut = self._pending.get(str(msg.get("id")))
@@ -96,8 +106,10 @@ class HardwareBridge:
         else:
             fut.set_exception(HardwareError(str(msg.get("error") or "hardware error")))
 
-    async def cancel_all(self, reason: str = "Cancelled.") -> None:
-        ids = list(self._pending)
+    async def cancel_all(self, reason: str = "Cancelled.", turn_only: bool = False) -> None:
+        """Fail pending requests and tell the frontend to stop them: all of them, or with
+        ``turn_only`` those made by the agent's tools (Stop)."""
+        ids = [rid for rid in self._pending if not turn_only or rid in self._turn_ids]
         for rid in ids:
             fut = self._pending.get(rid)
             if fut and not fut.done():

@@ -295,3 +295,30 @@ async def test_a_second_message_leaves_the_running_turn_alone(env, fake_client):
     c = fake_client.instances[-1]
     assert c.queries == ["first"] and c.connected and app.session.running and app.session.client is c
     assert not any(m.get("kind") == "turn_end" for m in ws.inbox if m.get("type") == "agent_event")
+
+
+async def test_stop_withdraws_the_turns_board_requests_only(env, tool_handlers):
+    """Code review #43: Stop cancelled every pending board request, the user's own save
+    from the Files tab included; now only those made by the agent's tools."""
+    app, client = env
+    ws = await connect(client, app.token)
+    await board_and_project(ws, files={"code.py": b"x\n"})
+    ws.board = None  # answer by hand
+    (app.project.path / "src" / "code.py").write_text("y\n")
+    # the user's save, pending: Stop leaves it alone
+    await ws.send({"type": "action", "id": "s1", "action": "board.save", "params": {}})
+    user_req = await ws.wait(lambda m: m.get("type") == "hw.request" and m["op"] == "fs.apply")
+    await ws.send({"type": "interrupt"})
+    await asyncio.sleep(0.1)
+    await ws.send({"type": "hw.response", "id": user_req["id"], "ok": True, "result": {"written": ["code.py"], "deleted": []}})
+    res = await ws.wait(lambda m: m.get("type") == "action.result" and m["id"] == "s1")
+    assert res["ok"] and app.mirror().meta()["complete"] is True
+    assert not any(m.get("type") == "hw.cancel" for m in ws.inbox)
+    # the agent's read, pending: Stop withdraws it
+    tools = tool_handlers(app.tool_ctx)
+    agent = asyncio.create_task(tools["refresh_from_device"]({}))
+    agent_req = await ws.wait(lambda m: m.get("type") == "hw.request" and m["op"] == "fs.read_all")
+    await ws.send({"type": "interrupt"})
+    cancel = await ws.wait(lambda m: m.get("type") == "hw.cancel")
+    assert cancel["ids"] == [agent_req["id"]]
+    assert (await agent).get("is_error")

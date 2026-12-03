@@ -358,7 +358,7 @@ class App:
 
     async def on_interrupt(self) -> None:
         self.deny_all_permissions("Interrupted by the user.")
-        await self.bridge.cancel_all("Interrupted by the user.")
+        await self.bridge.cancel_all("Interrupted by the user.", turn_only=True)
         if self.session:
             await self.session.interrupt()
         await self.bridge.release_all()

@@ -16,10 +16,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from claude_agent_sdk import create_sdk_mcp_server, tool
+from claude_agent_sdk import create_sdk_mcp_server
+from claude_agent_sdk import tool as sdk_tool
 
 from . import libraries, sync
-from .hardware import HardwareBridge, HardwareError
+from .hardware import TURN_REQUEST, HardwareBridge, HardwareError
 from .mirror import Mirror, ignored
 
 _CTRL = re.compile(r"\\x0([1-4])")
@@ -347,6 +348,19 @@ def build_server(ctx: ToolContext, only: set[str] | None = None, check_board: bo
     """``check_board=False`` only for the identification call: it must talk to a
     board that is not identified yet (and it only gets read/write_repl)."""
     b = ctx.bridge
+
+    def tool(name: str, description: str, schema: Any) -> Callable[[Callable[[Any], Awaitable[Any]]], Any]:
+        """The SDK's ``tool``; board requests made while the handler runs belong to the
+        agent's turn (Stop withdraws them, code review #43)."""
+        def wrap(fn: Callable[[Any], Awaitable[Any]]) -> Any:
+            async def run(args: Any) -> Any:
+                token = TURN_REQUEST.set(True)
+                try:
+                    return await fn(args)
+                finally:
+                    TURN_REQUEST.reset(token)
+            return sdk_tool(name, description, schema)(run)
+        return wrap
 
     async def _read(port: str, args: dict[str, Any]) -> dict[str, Any]:
         try:
