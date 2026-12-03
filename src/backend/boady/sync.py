@@ -201,9 +201,13 @@ def apply_paths(src: Path, board_files: dict[str, str], paths: list[str]) -> dic
     for rel in writes:
         target = src / rel
         if target.is_dir():
-            rest = sorted(f for f in local if f.startswith(rel + "/") and f not in gone)
+            # every entry really there, files boady never syncs (.DS_Store) included: a
+            # leftover makes the directory impossible to remove, after the deletions have
+            # been done (code review #61)
+            rest = [f for f in _entries(src, rel) if f not in gone]
             if rest:
-                raise ValueError(f"{rel!r} is a directory in the project's src/ that still holds {rest[0]!r}; select those files too to replace it with the board's file")
+                hint = "boady does not sync it; remove it in the project" if rest[0] not in local else "select those files too"
+                raise ValueError(f"{rel!r} is a directory in the project's src/ that still holds {rest[0]!r}; {hint} to replace it with the board's file")
         parts = rel.split("/")
         for k in range(1, len(parts)):
             anc = "/".join(parts[:k])
@@ -233,6 +237,19 @@ def apply_paths(src: Path, board_files: dict[str, str], paths: list[str]) -> dic
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     return {"added": added, "modified": modified, "deleted": deleted}
+
+
+def _entries(src: Path, rel: str) -> list[str]:
+    """Every non-directory entry at or below ``src/rel`` (links and unsynced files too)."""
+    top = src / rel
+    if top.is_symlink() or not top.is_dir():
+        return [rel] if os.path.lexists(top) else []
+    out = []
+    for dirpath, dirnames, filenames in os.walk(top, followlinks=False):
+        d = Path(dirpath)
+        names = filenames + [n for n in dirnames if (d / n).is_symlink()]
+        out.extend((d / n).relative_to(src).as_posix() for n in names)
+    return sorted(out)
 
 
 def _prune_up(src: Path, d: Path) -> None:

@@ -155,3 +155,21 @@ def test_partial_pull_will_not_replace_a_directory_holding_unselected_files(tmp_
     with pytest.raises(ValueError, match="'f' is a file"):
         sync.apply_paths(src, {"f/x.txt": b64(b"x")}, ["f/x.txt"])
     assert (src / "f").read_text() == "file"
+
+
+def test_partial_pull_counts_files_boady_never_syncs(tmp_path):
+    """Code review #61: data/.DS_Store was not seen by the check, so local.py was deleted
+    before removing data/ failed."""
+    src = tmp_path / "src"
+    (src / "data").mkdir(parents=True)
+    (src / "data" / ".DS_Store").write_text("junk")
+    (src / "local.py").write_text("l")
+    with pytest.raises(ValueError, match="still holds 'data/.DS_Store'; boady does not sync it"):
+        sync.apply_paths(src, {"data": b64(b"file")}, ["data", "local.py"])
+    assert (src / "local.py").read_text() == "l" and (src / "data" / ".DS_Store").exists()
+    (src / "data" / ".DS_Store").unlink()
+    (src / "data" / "link").symlink_to(src / "local.py")
+    with pytest.raises(ValueError, match="still holds 'data/link'"):
+        sync.apply_paths(src, {"data": b64(b"file")}, ["data", "local.py"])
+    assert (src / "local.py").exists()
+
