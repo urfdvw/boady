@@ -365,5 +365,6 @@
   "version.push": "推送",
   "version.pushed": "已推送。",
   "login.recheck": "重新检查",
-  "notice.github_failed": "项目已建立，但 GitHub 仓库没有建成：{msg}。可以在版本标签里用「发布到 GitHub」重试。"
+  "notice.github_failed": "项目已建立，但 GitHub 仓库没有建成：{msg}。可以在版本标签里用「发布到 GitHub」重试。",
+  "err.gh_missing": "没有安装 GitHub 命令行工具（gh）。"
 }

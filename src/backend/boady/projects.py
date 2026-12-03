@@ -112,6 +112,8 @@ async def create(projects_dir: Path, name: str, project_type: str) -> Path:
 
 async def create_github_remote(root: Path, name: str, private: bool = True) -> str:
     """``gh repo create`` (private by default) and push."""
+    if shutil.which("gh") is None:
+        raise ProjectError("gh_missing: install the GitHub CLI (gh) and run `gh auth login`")
     vis = "--private" if private else "--public"
     res = await run(["gh", "repo", "create", name, vis, "--source", str(root), "--remote", "origin", "--push"], cwd=root, timeout=600)
     if not res.ok:
