@@ -587,16 +587,17 @@ class App:
                 raise projects.ProjectError("project_changed")
         # --- onboarding (project.*): a board is connected and identified (D51) ---
         if name == "project.create":
-            runtime = self._board_runtime()
-            root = await projects.create(self.paths.projects_dir, p.get("name", ""), runtime)
-            proj = self.table.add(root.name, root, runtime)
-            self.table.update(proj.id, board_uid=self.bridge.device.uid, mpy_version=self.bridge.device.mpy_version, initial_sync_pending=True)
+            board = self._board()
+            root = await projects.create(self.paths.projects_dir, p.get("name", ""), board[1])
+            proj = self.table.add(root.name, root, board[1])
+            self.table.update(proj.id, board_uid=board[0], mpy_version=board[2], initial_sync_pending=True)
             out: dict[str, Any] = {"project": self._project_info(self.table.get(proj.id))}
             if p.get("github"):
                 try:
                     out["github"] = await projects.create_github_remote(root, root.name, private=not p.get("public"))
                 except projects.ProjectError as e:
                     out["github_error"] = str(e)
+            self._same_board(board)
             await self.open_project(proj.id)
             if "github_error" in out:
                 # the project page is gone by now: the chat keeps the message (code review #12)
@@ -604,11 +605,12 @@ class App:
             await self.project_ready()
             return out
         if name == "project.clone":
-            runtime = self._board_runtime()
+            board = self._board()
             taken = {x.name for x in self.table.all()}
-            root, pname, ptype = await projects.clone(self.paths.projects_dir, p.get("url", ""), taken, runtime)
+            root, pname, ptype = await projects.clone(self.paths.projects_dir, p.get("url", ""), taken, board[1])
             proj = self.table.add(pname, root, ptype)
-            self.table.update(proj.id, board_uid=self.bridge.device.uid, mpy_version=self.bridge.device.mpy_version, initial_sync_pending=True)
+            self.table.update(proj.id, board_uid=board[0], mpy_version=board[2], initial_sync_pending=True)
+            self._same_board(board)
             await self.open_project(proj.id)
             await self.project_ready()
             return {"project": self._project_info(self.table.get(proj.id))}
@@ -639,7 +641,9 @@ class App:
                 res = await mcp_tools.save_to_device(self.tool_ctx)
             else:
                 res = {}
-            self.project = self.table.update(proj.id, initial_sync_pending=False)
+            done = self.table.update(proj.id, initial_sync_pending=False)
+            if self.project is not None and self.project.id == proj.id:  # never undo a switch made meanwhile (#32)
+                self.project = done
             await self.push_state()
             return res
         if name == "project.set_permission":
@@ -784,10 +788,22 @@ class App:
         return self.project
 
     def _board_runtime(self) -> str:
+        return self._board()[1]
+
+    def _board(self) -> tuple[str, str, int | None]:
+        """(uid, runtime, .mpy version) of the connected, identified board."""
         d = self.bridge.device
         if not d.attached or not d.uid or d.runtime not in PROJECT_TYPES:
             raise projects.ProjectError("no_board: connect and identify a board first")
-        return d.runtime
+        return d.uid, d.runtime, d.mpy_version
+
+    def _same_board(self, board: tuple[str, str, int | None]) -> None:
+        """After a long wait (git, clone, GitHub): the board the project was made for is
+        still the connected one, or the project is left in the list, bound to that board,
+        and not opened for another (code review, #32)."""
+        d = self.bridge.device
+        if not d.attached or d.uid != board[0]:
+            raise projects.ProjectError("board_changed: the project was created for the board connected when you started; it is in the project list")
 
     @staticmethod
     def _paths_param(p: dict[str, Any]) -> list[str] | None:

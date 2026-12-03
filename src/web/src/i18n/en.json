@@ -193,6 +193,7 @@
   "emu.pinTitle": "{pin} · {dir} · {level}",
   "emu.buttonFor": "Button on {pin}",
   "emu.hint": "LEDs are real LEDs: lit only while the pin is driven (by the program or a button) to the level they light on. Buttons apply a level from outside (H/L); released, the pin's pull resistor decides. Tap a pin name for its options. Pinch or Ctrl+wheel to zoom, drag to move.",
+  "err.board_changed": "The board changed while this ran. The project was made for the board connected when you started and is in the project list.",
   "err.project_changed": "Another project was opened meanwhile; nothing was changed. Try again.",
   "board.real": "real board",
   "board.virtual": "virtual board",

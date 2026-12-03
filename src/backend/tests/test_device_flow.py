@@ -374,3 +374,32 @@ async def test_a_mirror_of_another_board_is_neither_diffed_nor_discarded(env, bo
     with pytest.raises(mcp_tools.HardwareError, match="another board"):
         mcp_tools.device_diff(app.tool_ctx, "code.py")
     assert (app.project.path / "src" / "code.py").read_text() == "local"
+
+
+async def test_a_project_made_while_the_board_changed_is_not_opened_for_another(env, board, monkeypatch):
+    """Code review #32: create waits on git; a board swapped meanwhile must not get the
+    project opened for it. The project stays in the list, bound to the first board."""
+    from boady import app as app_mod
+
+    app, client = env
+    ws = await connect(client, app.token)
+    await attach_real(ws, {"code.py": b"A0"})
+    await ws.wait(lambda m: m["type"] == "project.select_required", timeout=10)
+    gate = asyncio.Event()
+    real_create = app_mod.projects.create
+
+    async def slow_create(*a, **k):
+        await gate.wait()
+        return await real_create(*a, **k)
+
+    monkeypatch.setattr(app_mod.projects, "create", slow_create)
+    task = asyncio.create_task(ws.action("project.create", {"name": "slow"}, "create-slow"))
+    await asyncio.sleep(0.1)
+    await ws.send({"type": "device.detached"})
+    while app.bridge.device.attached:
+        await asyncio.sleep(0.01)
+    gate.set()
+    res = await task
+    assert not res["ok"] and res["error"].startswith("board_changed")
+    p = next(x for x in app.table.all() if x.name == "slow")
+    assert p.board_uid == BOARD["uid"] and p.initial_sync_pending and app.project is None
