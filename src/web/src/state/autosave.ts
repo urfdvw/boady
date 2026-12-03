@@ -17,6 +17,8 @@ export class AutoSaver {
   /** being written right now */
   private inflight: string | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** the write on its way, if any */
+  private running: Promise<void> | null = null;
   error: string | null = null;
 
   constructor(
@@ -40,7 +42,8 @@ export class AutoSaver {
     return this.pending !== null || this.inflight !== null;
   }
 
-  /** Write what is pending now (tab closed, file switched). */
+  /** Write what is pending now (tab closed). A failure is kept in ``error`` and the text
+   *  stays pending; callers that go on only once the text is on disk use ``settle``. */
   async flush(): Promise<void> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
@@ -48,17 +51,31 @@ export class AutoSaver {
     const text = this.pending;
     this.pending = null;
     this.inflight = text;
-    try {
-      await this.write(text);
-      this.written = text;
-      this.error = null;
-    } catch (e: any) {
-      this.error = String(e?.message || e);
-      if (this.pending === null) this.pending = text; // retried with the next edit or flush
-    } finally {
-      if (this.inflight === text) this.inflight = null;
-      this.onChange();
-    }
+    const job = (async () => {
+      try {
+        await this.write(text);
+        this.written = text;
+        this.error = null;
+      } catch (e: any) {
+        this.error = String(e?.message || e);
+        if (this.pending === null) this.pending = text; // retried with the next edit or flush
+      } finally {
+        if (this.inflight === text) this.inflight = null;
+        this.onChange();
+      }
+    })();
+    this.running = job;
+    await job;
+    if (this.running === job) this.running = null;
+  }
+
+  /** Everything typed is on disk, or this throws (the write's error): switching files and
+   *  saving to the board go on only then, so a failed write never drops the text or sends
+   *  the old file to the board (code review #60). */
+  async settle(): Promise<void> {
+    while (this.running) await this.running; // an autosave on its way
+    await this.flush();
+    if (this.dirty) throw new Error(this.error || "write_pending");
   }
 
   /** The file's content on disk arrived (after files.changed). */

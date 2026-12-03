@@ -74,6 +74,35 @@ describe("seamless editing (D49)", () => {
     expect(writes).toEqual(["now"]);
   });
 
+  it("settle reports a failed write and waits for one on its way (code review #60)", async () => {
+    let fail = true;
+    const writes: string[] = [];
+    const s = new AutoSaver(async (t) => {
+      writes.push(t);
+      if (fail) throw new Error("disk full");
+    }, "a", 400);
+    s.edit("b");
+    await expect(s.settle()).rejects.toThrow("disk full");
+    expect(s.dirty).toBe(true);
+    fail = false;
+    await s.settle();
+    expect(s.written).toBe("b");
+    // an autosave on its way: settle waits for it, and reports its failure
+    let release: () => void = () => {};
+    let calls = 0;
+    const slow = new AutoSaver(
+      () => (calls++ === 0 ? new Promise<void>((_, rej) => (release = () => rej(new Error("project_changed")))) : Promise.reject(new Error("project_changed"))),
+      "a",
+      400,
+    );
+    slow.edit("x");
+    await vi.advanceTimersByTimeAsync(400);
+    const settled = slow.settle();
+    release();
+    await expect(settled).rejects.toThrow("project_changed");
+    expect(calls).toBe(2); // settle tried the pending text once more
+  });
+
   it("a failed write stays pending and reports the error", async () => {
     const s = new AutoSaver(async () => Promise.reject(new Error("disk full")), "a", 400);
     s.edit("b");

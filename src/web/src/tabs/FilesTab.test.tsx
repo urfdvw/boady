@@ -26,19 +26,24 @@ function fake(projectId: string, disk: { text: string }) {
       tree: [
         { path: "src", dir: true },
         { path: "src/code.py", dir: false },
+        { path: "src/other.py", dir: false },
       ],
       board: { status: [], mirror_time: 1, complete: true, stale: false },
     },
     holdWrites: false,
+    failWrites: null as string | null,
+    saves: [] as string[][],
     writes,
     projects,
     changed: (paths: string[]) => listener?.(paths, projectId),
     release: () => release?.(),
     onFilesChanged: (fn: any) => ((listener = fn), () => (listener = null)),
     action: async (name: string, p: any) => {
-      if (name === "file.read") return { path: p.path, text: disk.text };
+      if (name === "file.read") return { path: p.path, text: p.path === "src/other.py" ? "other" : disk.text };
+      if (name === "board.save") return void b.saves.push(p.paths);
       if (name === "file.write") {
         writes.push(p.text);
+        if (b.failWrites) throw new Error(b.failWrites);
         projects.push(p.project);
         if (b.holdWrites) await new Promise<void>((r) => (release = r));
         disk.text = p.text;
@@ -118,3 +123,26 @@ it("a write flushed after a project switch names the project it was typed in (co
   expect(b.writes).toEqual(["typed in C"]);
   expect(b.projects).toEqual(["files-c"]);
 });
+
+const click = (host: HTMLElement, name: string) =>
+  act(async () => ([...host.querySelectorAll(".tree-name")].find((x) => x.textContent?.includes(name)) as HTMLElement).click());
+
+it("a write that failed keeps the file open and its text; nothing goes to the board (code review #60)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-e", disk);
+  (b.state.board as any).status = [{ path: "code.py", status: "modified" }];
+  setOpen("files-e", { path: "src/code.py", file: { text: "v1" }, text: "typed", saved: "v1" });
+  b.failWrites = "disk full";
+  const host = render(b);
+  await act(async () => sleep(600));
+  await click(host, "other.py");
+  expect(editorText(host)).toBe("typed");
+  expect(host.textContent).toContain("disk full");
+  await act(async () => ([...host.querySelectorAll("button")].find((x) => x.textContent?.includes("Save")) as HTMLElement).click());
+  expect(b.saves).toEqual([]);
+  b.failWrites = null;
+  await click(host, "other.py");
+  expect(disk.text).toBe("typed");
+  expect(editorText(host)).toBe("other");
+});
+

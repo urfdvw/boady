@@ -92,7 +92,13 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
 
   const open = async (p: string, isGhost: boolean) => {
     setNote(null);
-    await saver.current?.flush();
+    try {
+      await saver.current?.settle();
+    } catch (e: any) {
+      // the open file's text is not on disk: stay on it (code review #60)
+      setNote({ ok: false, text: translateError(lang, e.message) });
+      return;
+    }
     if (isGhost) {
       saver.current = null;
       setPath(p);
@@ -168,7 +174,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     setBusy(label);
     setNote(null);
     try {
-      await saver.current?.flush();
+      await saver.current?.settle(); // the board gets what is on disk: the typed text first (#60)
       const r = await fn();
       if (done) setNote({ ok: true, text: done(r) });
     } catch (e: any) {
@@ -293,7 +299,11 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
                 className="btn icon"
                 title={t("common.back")}
                 onClick={async () => {
-                  await saver.current?.flush();
+                  try {
+                    await saver.current?.settle();
+                  } catch (e: any) {
+                    return setNote({ ok: false, text: translateError(lang, e.message) });
+                  }
                   setPath(null);
                   setFile(null);
                 }}
