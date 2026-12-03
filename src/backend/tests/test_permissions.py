@@ -227,6 +227,12 @@ def test_boady_json_cannot_be_changed(tmp_path):
             assert hard_block(tool, {"file_path": p}, root), (tool, p)
     assert hard_block("Read", {"file_path": "boady.json"}, root) is None
     assert hard_block("Write", {"file_path": "src/boady.json"}, root) is None
+    # code review #53: nor through git
+    for cmd in ("git mv boady.json tmp.json", "git mv tmp.json boady.json", "git rm boady.json", "git rm --cached ./boady.json",
+                "git checkout HEAD~1 -- boady.json", "git restore --source=HEAD~1 boady.json", "git mv x src/../BOADY.json"):
+        assert hard_block("Bash", {"command": cmd}, root), cmd
+    for cmd in ("git diff boady.json", "git log -- boady.json", "git add boady.json", "git mv src/a.py src/boady.json", "git checkout main"):
+        assert hard_block("Bash", {"command": cmd}, root) is None, cmd
 
 
 def test_remote_commands_parse_options_exactly(tmp_path):

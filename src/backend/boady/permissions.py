@@ -197,6 +197,10 @@ def _project_config(root: Path, a: str) -> bool:
     return real.parent == root.resolve() and real.name.rstrip(". ").casefold() == "boady.json"
 
 
+# git subcommands that move, delete or overwrite the files they name (code review #53)
+GIT_PATH_WRITERS = {"mv", "rm", "checkout", "restore"}
+
+
 def _bad_target(root: Path, a: str) -> bool:
     """An argument that leads outside the project or into a git directory (git mv /
     checkout into ``.git/hooks`` would plant a program git runs; code review #2, #21)."""
@@ -540,6 +544,8 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
         return f"git merge strategy {strategy!r} is not allowed (only {', '.join(sorted(GIT_STRATEGIES))})."
     if _local_repo_arg(root, argv[1], argv[2:]):
         return "git may only push to, fetch from or add network repositories (https://, ssh://, git://, host:path) or configured remotes, not a path or file: URL on this computer."
+    if argv[1] in GIT_PATH_WRITERS and any(_project_config(root, r) for a in argv[2:] for r in _readings(a)):
+        return "boady.json holds the project type, which is fixed when the project is created; it cannot be changed."
     if argv[1] == "mv" and any(_repo_marker(r) for a in argv[2:] for r in _readings(a)):
         return "A file named HEAD is not allowed: it would make its folder a git repository."
     if _args_leave_root(argv, root):
