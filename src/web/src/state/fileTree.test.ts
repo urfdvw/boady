@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeTree, srcRel, visibleRows } from "./fileTree";
+import { fileRow, mergeTree, rowKey, srcRel, visibleRows } from "./fileTree";
 
 describe("Files tab tree (D49)", () => {
   const tree = [
@@ -49,6 +49,36 @@ describe("Files tab tree (D49)", () => {
     const rows = visibleRows(mergeTree(tree, board), new Set(["src/lib", "src/data"]));
     expect(rows.map((r) => r.path)).not.toContain("src/lib/a.py");
     expect(rows.map((r) => r.path)).toContain("src/lib");
+  });
+
+  it("a board file named like a local folder (and the reverse) keeps its own row (code review #58)", () => {
+    const local = [
+      { path: "src", dir: true },
+      { path: "src/lib", dir: true },
+      { path: "src/lib/helper.py", dir: false, size: 1 },
+      { path: "src/data", dir: false, size: 1 },
+    ];
+    const swap = [
+      { path: "lib", status: "board_only" as const },
+      { path: "lib/helper.py", status: "local_only" as const },
+      { path: "data", status: "local_only" as const },
+      { path: "data/log.txt", status: "board_only" as const },
+    ];
+    const rows = mergeTree(local, swap);
+    expect(rows.map((r) => [r.path, r.dir, r.mark ?? "", !!r.ghost])).toEqual([
+      ["src", true, "", false],
+      ["src/data", true, "", true], // the board's folder, before the local file of that name
+      ["src/data/log.txt", false, "D", true],
+      ["src/lib", true, "", false],
+      ["src/lib/helper.py", false, "A", false],
+      ["src/data", false, "A", false],
+      ["src/lib", false, "D", true], // the board's file: marked, and chosen on its own
+    ]);
+    expect(new Set(rows.map(rowKey)).size).toBe(rows.length);
+    expect(rows.filter((r) => r.dir && r.path === "src/data")[0].unsavedInside).toBe(true);
+    expect(fileRow(rows, "src/lib")).toMatchObject({ dir: false, ghost: true, mark: "D" });
+    // collapsing the local folder keeps the board's file of that name visible
+    expect(visibleRows(rows, new Set(["src/lib"])).filter((r) => r.path === "src/lib")).toHaveLength(2);
   });
 
   it("maps paths to src-relative ones", () => {

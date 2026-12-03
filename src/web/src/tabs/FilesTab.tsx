@@ -6,7 +6,7 @@ import { DiffView } from "../components/DiffView";
 import { translateError, useI18n } from "../i18n";
 import { AutoSaver } from "../state/autosave";
 import { getOpen, readApplies, setOpen, type OpenFile, type ReadTicket } from "../state/drafts";
-import { mergeTree, srcRel, SRC, visibleRows, type Mark } from "../state/fileTree";
+import { fileRow, mergeTree, rowKey, srcRel, SRC, visibleRows, type Mark } from "../state/fileTree";
 
 const MARK_CLASS: Record<Mark, string> = { A: "mark-a", D: "mark-d", M: "mark-m" };
 
@@ -38,7 +38,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   const live = useRef({ seq: 0, path, text, saved: restored?.saved ?? "" });
   live.current = { ...live.current, path, text, saved: saver.current?.written ?? live.current.saved };
 
-  const row = rows.find((r) => r.path === path);
+  const row = fileRow(rows, path);
   const ghost = !!row?.ghost;
   const rel = path ? srcRel(path) : null;
   const entry = rel !== null ? unsaved.find((e) => e.path === rel) : undefined;
@@ -255,7 +255,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
         const r = srcRel(e.path);
         const checkable = !e.dir && e.mark && r !== null;
         return (
-          <div key={e.path} className={`tree-row ${e.path === path ? "selected" : ""} ${e.ghost ? "ghost" : ""}`} style={{ paddingLeft: 4 + depth * 14 }}>
+          <div key={rowKey(e)} className={`tree-row ${!e.dir && e.path === path ? "selected" : ""} ${e.ghost ? "ghost" : ""}`} style={{ paddingLeft: 4 + depth * 14 }}>
             {checkable ? (
               <input type="checkbox" aria-label={t("files.select", { path: e.path })} checked={chosen.includes(r!)} onChange={() => toggle(r!)} />
             ) : (
