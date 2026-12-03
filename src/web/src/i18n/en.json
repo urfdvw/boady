@@ -173,6 +173,7 @@
   "err.not_installed": "Not installed.",
   "err.symlink_in_lib": "src/lib (or something in it) is a symbolic link; boady does not manage libraries through links.",
   "err.circup_missing": "circup is not installed in the backend's Python environment.",
+  "err.save_case_collision": "Two files differ only in case or accent form; a CircuitPython board keeps them as one file. Save (or don't save) both spellings together.",
   "err.case_collision": "The board has files whose names differ only in case; this computer's file system cannot keep both, so nothing was written into the project.",
   "emu.running": "Emulator running",
   "emu.notRunning": "The virtual board is not running.",

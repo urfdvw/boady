@@ -173,6 +173,7 @@
   "err.not_installed": "未安装。",
   "err.symlink_in_lib": "src/lib（或其中的某项）是符号链接；boady 不经链接管理库。",
   "err.circup_missing": "后端的 Python 环境里没有安装 circup。",
+  "err.save_case_collision": "有两个文件名只差大小写或重音写法；CircuitPython 板子会把它们当成同一个文件。请把两种写法一起保存（或一起不保存）。",
   "err.case_collision": "板上有仅大小写不同的文件，这台电脑的文件系统无法同时保存，没有写入项目。",
   "emu.running": "模拟器运行中",
   "emu.notRunning": "虚拟板子没有运行。",

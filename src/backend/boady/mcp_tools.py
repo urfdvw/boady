@@ -161,6 +161,26 @@ def _scope(paths: list[str] | None, default: list[str]) -> list[str]:
     return sorted(set(paths))
 
 
+def _check_spellings(need: list[str], delete: list[str], board: dict[str, str]) -> None:
+    """A new file whose name differs only in case or Unicode form from a board file that
+    stays is the same file on a CircuitPython (FAT) board: writing it overwrites that
+    file, and deleting the old spelling later deletes both (code review #41). Refused
+    unless both spellings are saved together (the deletion runs first)."""
+    staying: dict[str, list[str]] = {}
+    for q in board:
+        if q not in delete:
+            staying.setdefault(sync.name_key(q), []).append(q)
+    seen: dict[str, str] = {}
+    for p in need:
+        if p in board:
+            continue
+        key = sync.name_key(p)
+        other = [q for q in staying.get(key, []) if q != p] or ([seen[key]] if key in seen else [])
+        if other:
+            raise HardwareError(f"save_case_collision: {p} and {other[0]}")
+        seen[key] = p
+
+
 def _ready_mirror(ctx: ToolContext, m: Mirror) -> None:
     meta = m.meta()
     if not meta.get("complete") or meta.get("board_uid") != ctx.bridge.device.uid:
@@ -247,6 +267,7 @@ async def _save_to_device(ctx: ToolContext, paths: list[str] | None, root: Path,
     scope = _scope(paths, unsaved)
     need = [p for p in scope if p in snap and sync.sha256(snap[p]) != board.get(p)]
     delete = [p for p in scope if p not in snap and p in board]
+    _check_spellings(need, delete, board)
     since = ctx.bridge.buffers["repl"].end
     if not need and not delete:
         return {"written": [], "deleted": [], "since": since, "unsaved": len(unsaved)}

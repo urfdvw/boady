@@ -447,3 +447,21 @@ async def test_board_git_files_never_reach_src(env, board):
     with pytest.raises(mcp_tools.HardwareError, match="never saved or discarded"):
         await mcp_tools.discard_changes(app.tool_ctx, [".git/config"])
     assert not (app.project.path / "src" / ".git").exists()
+
+
+async def test_saving_one_spelling_of_a_renamed_file_is_refused(env, board):
+    """Code review #41: on a FAT board Code.py overwrites code.py; deleting code.py later
+    deleted both while the mirror said Code.py was there. Both spellings go together."""
+    app, client = env
+    ws = await connect(client, app.token)
+    await project_on_real_board(ws, {"code.py": b"A0"})
+    src = app.project.path / "src"
+    (src / "code.py").unlink()
+    (src / "Code.py").write_bytes(b"A0")
+    assert unsaved(app)["Code.py"] == "local_only" and unsaved(app)["code.py"] == "board_only"
+    res = await ws.action("board.save", {"paths": ["Code.py"]}, "s1")
+    assert not res["ok"] and res["error"].startswith("save_case_collision")
+    res = await ws.action("board.save", {"paths": ["Code.py", "code.py"]}, "s2")
+    assert res["ok"], res
+    assert res["result"]["deleted"] == ["code.py"] and res["result"]["written"] == ["Code.py"]
+    assert unsaved(app) == {"CIRCUIT.md": "local_only"}
