@@ -201,6 +201,18 @@ def _project_config(root: Path, a: str) -> bool:
 GIT_PATH_WRITERS = {"mv", "rm", "checkout", "restore"}
 
 
+def _mv_onto_config(root: Path, args: list[str]) -> bool:
+    """``git mv <src>... <dir>`` creates ``<dir>/<name of src>``: ``git mv -f src/boady.json .``
+    replaces the root ``boady.json`` although no argument names it (code review #54)."""
+    pos = [a for a in args if not a.startswith("-")]
+    if "--" in args:
+        pos = [a for a in args[: args.index("--")] if not a.startswith("-")] + args[args.index("--") + 1 :]
+    if len(pos) < 2:
+        return False
+    dest = pos[-1]
+    return any(_project_config(root, str(Path(dest) / Path(src).name)) for src in pos[:-1] if Path(src).name)
+
+
 def _bad_target(root: Path, a: str) -> bool:
     """An argument that leads outside the project or into a git directory (git mv /
     checkout into ``.git/hooks`` would plant a program git runs; code review #2, #21)."""
@@ -544,7 +556,8 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
         return f"git merge strategy {strategy!r} is not allowed (only {', '.join(sorted(GIT_STRATEGIES))})."
     if _local_repo_arg(root, argv[1], argv[2:]):
         return "git may only push to, fetch from or add network repositories (https://, ssh://, git://, host:path) or configured remotes, not a path or file: URL on this computer."
-    if argv[1] in GIT_PATH_WRITERS and any(_project_config(root, r) for a in argv[2:] for r in _readings(a)):
+    if argv[1] in GIT_PATH_WRITERS and (any(_project_config(root, r) for a in argv[2:] for r in _readings(a))
+                                        or (argv[1] == "mv" and _mv_onto_config(root, argv[2:]))):
         return "boady.json holds the project type, which is fixed when the project is created; it cannot be changed."
     if argv[1] == "mv" and any(_repo_marker(r) for a in argv[2:] for r in _readings(a)):
         return "A file named HEAD is not allowed: it would make its folder a git repository."

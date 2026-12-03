@@ -229,9 +229,13 @@ def test_boady_json_cannot_be_changed(tmp_path):
     assert hard_block("Write", {"file_path": "src/boady.json"}, root) is None
     # code review #53: nor through git
     for cmd in ("git mv boady.json tmp.json", "git mv tmp.json boady.json", "git rm boady.json", "git rm --cached ./boady.json",
-                "git checkout HEAD~1 -- boady.json", "git restore --source=HEAD~1 boady.json", "git mv x src/../BOADY.json"):
+                "git checkout HEAD~1 -- boady.json", "git restore --source=HEAD~1 boady.json", "git mv x src/../BOADY.json",
+                # code review #54: moved into the project folder under its own name
+                "git mv -f src/boady.json .", "git mv -f src/boady.json ./", "git mv -k -f src/a.py src/boady.json ./.",
+                f"git mv -f src/boady.json {root}", "git mv -f -- src/boady.json ."):
         assert hard_block("Bash", {"command": cmd}, root), cmd
-    for cmd in ("git diff boady.json", "git log -- boady.json", "git add boady.json", "git mv src/a.py src/boady.json", "git checkout main"):
+    for cmd in ("git diff boady.json", "git log -- boady.json", "git add boady.json", "git mv src/a.py src/boady.json", "git checkout main",
+                "git mv src/a.py .", "git mv src/boady.json src/old"):
         assert hard_block("Bash", {"command": cmd}, root) is None, cmd
 
 
