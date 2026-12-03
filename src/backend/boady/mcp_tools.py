@@ -177,20 +177,27 @@ def _mirror_lock(m: Mirror) -> asyncio.Lock:
     return _mirror_locks.setdefault(m.root.resolve(), asyncio.Lock())
 
 
+async def _locked(ctx: ToolContext, run: Callable[[Path, Mirror, Callable[[], None]], Awaitable[dict[str, Any]]]) -> dict[str, Any]:
+    """Run ``run(root, mirror, still)`` holding the mirror's lock. The project and the
+    board are taken before the wait and checked right after it: an operation queued
+    behind another never runs on a project opened meanwhile (code review, #33)."""
+    root, m = _open(ctx)
+    still = _bound(ctx)
+    async with _mirror_lock(m):
+        still()
+        return await run(root, m, still)
+
+
 async def refresh_mirror(ctx: ToolContext) -> dict[str, Any]:
     """Read every board file into the mirror (the local src/ is not touched)."""
-    _, m = _open(ctx)
-    async with _mirror_lock(m):
-        return await _refresh_mirror(ctx)
+    return await _locked(ctx, lambda root, m, still: _refresh_mirror(ctx, root, m, still))
 
 
-async def _refresh_mirror(ctx: ToolContext) -> dict[str, Any]:
-    root, m = _open(ctx)
+async def _refresh_mirror(ctx: ToolContext, root: Path, m: Mirror, still: Callable[[], None]) -> dict[str, Any]:
     if not ctx.bridge.connected:
         raise HardwareError("Device not connected.")
     _check_board(ctx)
     src = _src(root)
-    still = _bound(ctx)
     known = m.files() if m.meta().get("board_uid") == ctx.bridge.device.uid else {}
     res = await ctx.bridge.request("fs.read_all", {"known": known}, timeout=300) or {}
     still()
@@ -225,19 +232,15 @@ async def save_to_device(ctx: ToolContext, paths: list[str] | None = None) -> di
     """Save: make the board equal to local src/ for ``paths`` (default: every unsaved
     file). Files local has are written, files only the board has are deleted
     (``boot_out.txt`` never). The plan comes from the mirror; the board is not read."""
-    _, m = _open(ctx)
-    async with _mirror_lock(m):
-        return await _save_to_device(ctx, paths)
+    return await _locked(ctx, lambda root, m, still: _save_to_device(ctx, paths, root, m, still))
 
 
-async def _save_to_device(ctx: ToolContext, paths: list[str] | None) -> dict[str, Any]:
-    root, m = _open(ctx)
+async def _save_to_device(ctx: ToolContext, paths: list[str] | None, root: Path, m: Mirror, still: Callable[[], None]) -> dict[str, Any]:
     if not ctx.bridge.connected:
         raise HardwareError("Device not connected.")
     _check_board(ctx)
     _ready_mirror(ctx, m)
     src = _src(root)
-    still = _bound(ctx)
     snap = {rel: data for rel, data in sync.snapshot(src).items() if not ignored(rel)}
     board = {rel: h for rel, h in m.files().items() if not ignored(rel)}
     unsaved = m.unsaved(src)
@@ -300,13 +303,10 @@ def device_diff(ctx: ToolContext, path: str | None = None) -> dict[str, Any]:
 
 async def discard_changes(ctx: ToolContext, paths: list[str] | None = None) -> dict[str, Any]:
     """Discard: the mirror overwrites local src/ for ``paths`` (default: every unsaved file)."""
-    _, m = _open(ctx)
-    async with _mirror_lock(m):
-        return await _discard_changes(ctx, paths)
+    return await _locked(ctx, lambda root, m, still: _discard_changes(ctx, paths, root, m))
 
 
-async def _discard_changes(ctx: ToolContext, paths: list[str] | None) -> dict[str, Any]:
-    root, m = _open(ctx)
+async def _discard_changes(ctx: ToolContext, paths: list[str] | None, root: Path, m: Mirror) -> dict[str, Any]:
     if not m.meta().get("complete"):
         raise HardwareError("refresh_needed: the board has not been read yet")
     _other_board(ctx, m)

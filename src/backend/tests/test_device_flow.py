@@ -403,3 +403,34 @@ async def test_a_project_made_while_the_board_changed_is_not_opened_for_another(
     assert not res["ok"] and res["error"].startswith("board_changed")
     p = next(x for x in app.table.all() if x.name == "slow")
     assert p.board_uid == BOARD["uid"] and p.initial_sync_pending and app.project is None
+
+
+async def test_a_queued_discard_never_runs_on_a_project_opened_meanwhile(env, board):
+    """Code review #33: a discard for A waiting on A's mirror lock (a save runs) must not
+    run on B when the user opens B before the save ends."""
+    app, client = env
+    ws = await connect(client, app.token)
+    a = await project_on_real_board(ws, {"code.py": b"A0"}, name="pa")
+    res = await ws.action("project.create", {"name": "pb"}, "create-pb")
+    assert res["ok"], res
+    b = res["result"]["project"]["id"]
+    assert (await ws.action("project.select", {"id": a}, "sel-a"))["ok"]
+    ws.board = None
+    (app.project.path / "src" / "code.py").write_text("A1")
+    save = asyncio.create_task(mcp_tools.save_to_device(app.tool_ctx))
+    apply = await ws.wait(lambda m: m["type"] == "hw.request" and m["op"] == "fs.apply", timeout=10)
+    result = lambda rid: (lambda m: m.get("type") == "action.result" and m.get("id") == rid)  # noqa: E731
+    await ws.send({"type": "action", "id": "d-a", "action": "board.discard", "params": {"project": a, "paths": ["code.py"]}})
+    await asyncio.sleep(0.2)
+    await ws.send({"type": "action", "id": "sel-b", "action": "project.select", "params": {"id": b}})
+    read = await ws.wait(lambda m: m["type"] == "hw.request" and m["op"] == "fs.read_all", timeout=10)
+    await ws.send({"type": "hw.response", "id": read["id"], "ok": True, "result": {"files": {"code.py": base64.b64encode(b"A0").decode()}}})
+    assert (await ws.wait(result("sel-b"), timeout=10))["ok"] and app.project.id == b
+    bfile = app.project.path / "src" / "code.py"
+    bfile.write_text("B edits, unsaved")
+    await ws.send({"type": "hw.response", "id": apply["id"], "ok": True, "result": {"written": ["code.py"], "deleted": []}})
+    with pytest.raises(Exception):
+        await save
+    res = await ws.wait(result("d-a"), timeout=10)
+    assert not res["ok"] and "project_changed" in res["error"]
+    assert bfile.read_text() == "B edits, unsaved"
