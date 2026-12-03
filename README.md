@@ -2,7 +2,7 @@
 
 Your microcontroller coding buddy.
 
-boady lets you do agent coding for **CircuitPython** and **MicroPython** boards with Claude Code, from a computer or an Android phone. Claude Code runs in a small backend on your own device and signs in with your Claude subscription (no API key). The web frontend shows the conversation and, in later releases, talks to your board over USB.
+boady lets you do agent coding for **CircuitPython** and **MicroPython** boards with Claude Code, from a computer or an Android phone. Claude Code runs in a small backend on your own device and signs in with your Claude subscription (no API key). The web frontend shows the conversation and talks to your board over USB (Web Serial, and the CIRCUITPY drive for CircuitPython), or runs a virtual board in the browser.
 
 > Status: phase 3 of 5 — chat, files, git, settings, CircuitPython and MicroPython boards over USB in desktop Chrome (serial console, saving to the board, plotter, libraries) and virtual boards in the browser. The Android app comes in phases 4–5. See `Specs/additional_specs.md`.
 
