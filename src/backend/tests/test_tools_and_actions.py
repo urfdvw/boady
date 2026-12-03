@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import shutil
 import subprocess
 
 import pytest
@@ -128,7 +129,8 @@ async def test_project_ready_reports_start_and_refresh_failures(env, monkeypatch
     assert any("Claude Code could not start: no cli" in i.get("text", "") for i in app.session.items)
 
 
-async def test_library_and_git_actions_over_the_websocket(env, fake_circup):
+async def test_library_and_git_actions_over_the_websocket(env, fake_circup, monkeypatch):
+    orig_which = shutil.which
     app, client = env
     ws = await connect(client, app.token)
     await board_and_project(ws, "libs", files={"boot_out.txt": BOOT_OUT})
@@ -145,7 +147,10 @@ async def test_library_and_git_actions_over_the_websocket(env, fake_circup):
     r = await ws.action("git.commit_push", {"message": "edit"}, "c")
     assert r["ok"] and r["result"]["hash"] and not r["result"]["pushed"]
     r = await ws.action("git.publish", {}, "pub")
-    assert not r["ok"]  # gh is not logged in here: a clear error, nothing created
+    assert not r["ok"] and "fake gh: not logged in" in r["error"]  # nothing created
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name == "gh" else orig_which(name, *a, **k))
+    r = await ws.action("git.publish", {}, "pub2")
+    assert not r["ok"] and r["error"].startswith("gh_missing")
 
 
 async def test_clone_action_opens_the_cloned_project(env, tmp_path):

@@ -8,6 +8,18 @@ import pytest
 
 from boady.config import Paths
 
+
+@pytest.fixture(autouse=True)
+def no_real_gh(tmp_path_factory, monkeypatch):
+    """Tests never reach GitHub: a fake ``gh`` that is not logged in comes first on PATH
+    (code review #14: the publish test ran the real gh where one was installed)."""
+    d = tmp_path_factory.mktemp("fake-gh")
+    gh = d / "gh"
+    gh.write_text("#!/bin/sh\necho 'fake gh: not logged in' >&2\nexit 1\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ.get('PATH', '')}")
+    return gh
+
 os.environ.setdefault("GIT_AUTHOR_NAME", "test")
 os.environ.setdefault("GIT_AUTHOR_EMAIL", "test@example.com")
 os.environ.setdefault("GIT_COMMITTER_NAME", "test")
