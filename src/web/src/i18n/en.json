@@ -364,5 +364,6 @@
   "settings.signInAgain": "Sign in again",
   "connect.openHelp": "Project \"{name}\" is open. Connect a board to continue; another board closes it.",
   "version.push": "Push",
-  "version.pushed": "Pushed."
+  "version.pushed": "Pushed.",
+  "login.recheck": "Check again"
 }

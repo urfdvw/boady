@@ -364,5 +364,6 @@
   "settings.signInAgain": "重新登录",
   "connect.openHelp": "项目「{name}」已打开。连接板子即可继续；连上另一块板子会关闭它。",
   "version.push": "推送",
-  "version.pushed": "已推送。"
+  "version.pushed": "已推送。",
+  "login.recheck": "重新检查"
 }

@@ -39,6 +39,8 @@ export function Login({ backend, embedded = false }: { backend: Backend; embedde
       await backend.action("login.token", { token: token.trim() });
       setToken("");
     });
+  // a login made outside boady (e.g. `claude /login` in a terminal; code review #7)
+  const recheck = () => run("status", async () => void (await backend.action("login.status")));
   const cancel = () => {
     backend.action("login.cancel").catch(() => {});
     setUrl(null);
@@ -56,7 +58,10 @@ export function Login({ backend, embedded = false }: { backend: Backend; embedde
           <button className="btn primary" disabled={!!busy || claude?.error === "claude_missing"} onClick={start}>
             {t("login.start")}
           </button>
-          {busy === "start" && <span className="spinner" />}
+          <button className="btn" disabled={!!busy} onClick={recheck}>
+            {t("login.recheck")}
+          </button>
+          {(busy === "start" || busy === "status") && <span className="spinner" />}
         </div>
       ) : (
         <div className="login-steps">

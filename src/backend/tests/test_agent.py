@@ -162,4 +162,10 @@ async def test_connect_restarts_only_for_a_changed_prompt_and_never_mid_turn(pro
     await s.connect()
     assert len(fake_client.instances) == 2 and not fake_client.instances[0].connected
     assert "new rules" in fake_client.instances[1].options.system_prompt["append"]
+    # a new login token (code review #7): the next connect restarts with it
+    s.env = {"CLAUDE_CODE_OAUTH_TOKEN": "new"}
+    await s.connect()
+    assert len(fake_client.instances) == 3 and fake_client.instances[2].options.env == {"CLAUDE_CODE_OAUTH_TOKEN": "new"}
+    await s.connect()
+    assert len(fake_client.instances) == 3
     await s.close()

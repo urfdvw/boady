@@ -220,20 +220,20 @@ class AgentSession:
 
     # -- lifecycle ----------------------------------------------------------
     async def connect(self) -> None:
-        """Connect, or reconnect (resuming the transcript) when the system prompt changed
-        since the client was started, e.g. the first connection made the project a test
-        project (review 8). Never during a turn: the next ``send`` picks it up."""
+        """Connect, or reconnect (resuming the transcript) when the system prompt or the
+        environment (a new login token, code review #7) changed since the client was
+        started (review 8). Never during a turn: the next ``send`` picks it up."""
         async with self._lock:
             opts = self.build_options()
             if self.client is not None:
-                if self.running or opts.system_prompt == self._client_prompt:
+                if self.running or (opts.system_prompt, dict(opts.env)) == self._client_prompt:
                     return
                 await self.close()
                 opts = self.build_options()  # the transcript may exist now: resume it
             client = self.client_factory(opts)
             await client.connect()
             self.client = client
-            self._client_prompt = opts.system_prompt
+            self._client_prompt = (opts.system_prompt, dict(opts.env))
             self._reader = asyncio.create_task(self._read_loop())
 
     async def close(self) -> None:

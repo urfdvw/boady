@@ -116,6 +116,13 @@ describe("App screens (D51)", () => {
     expect(dm.init).not.toHaveBeenCalled();
   });
 
+  it("the login page can check again for a login made outside boady (code review #7)", async () => {
+    const b = fakeBackend(baseState({ auth: { claude: { logged_in: false }, github: null } }));
+    const host = render(b, fakeDm());
+    await act(async () => ([...host.querySelectorAll("button")].find((x) => x.textContent === "Check again") as HTMLElement).click());
+    expect(b.calls.map((c) => c[0])).toContain("login.status");
+  });
+
   it("shows the connect screen when logged in without a board, and starts the hardware", () => {
     const dm = fakeDm();
     const host = render(fakeBackend(baseState()), dm);

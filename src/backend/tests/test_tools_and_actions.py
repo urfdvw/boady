@@ -242,3 +242,35 @@ async def test_login_actions(env, monkeypatch):
     assert st["auth"]["claude"]["logged_in"] is True
     r = await ws.action("login.code", {"code": "x"}, "t3")
     assert not r["ok"] and "not_started" in r["error"]
+
+
+async def test_login_status_is_checked_again_while_logged_out(env, monkeypatch):
+    """Code review #7: a login made outside boady counts at the next page load or on
+    "check again"; once logged in, a page load does not run the CLI again."""
+    from boady import login
+
+    app, client = env
+    state = {"logged_in": False, "calls": 0}
+
+    async def fake_status(token_file):
+        state["calls"] += 1
+        return {"logged_in": state["logged_in"], "method": None, "token_file": False}
+
+    monkeypatch.setattr(login, "status", fake_status)
+    app._auth_checked = False
+
+    async def load():
+        ws = await connect(client, app.token)
+        await ws.wait(lambda m: m["type"] == "state")
+        return ws
+
+    ws = await load()
+    assert state["calls"] == 1
+    state["logged_in"] = True  # e.g. `claude /login` in a terminal
+    ws = await load()
+    assert state["calls"] == 2 and app.auth_status["claude"]["logged_in"]
+    ws = await load()
+    assert state["calls"] == 2
+    state["logged_in"] = False
+    r = await ws.action("login.status", {}, "s1")
+    assert r["ok"] and r["result"]["claude"]["logged_in"] is False and state["calls"] == 3

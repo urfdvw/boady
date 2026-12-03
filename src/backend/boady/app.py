@@ -118,7 +118,9 @@ class App:
         conn.hw = dict(hello.get("hw") or {})
         self.bridge.attach_frontend(self.send)
         await conn.send({"type": "hello.ok", "version": VERSION})
-        if not self._auth_checked:
+        # checked again while not logged in: a login made outside boady counts at the next
+        # page load (code review #7)
+        if not self._auth_checked or not (self.auth_status.get("claude") or {}).get("logged_in"):
             await self.refresh_auth()
         await self.resync()
         return True
@@ -522,6 +524,14 @@ class App:
         if "channel" in result:
             self.bridge.device.channel = result["channel"]
 
+    async def _after_login(self) -> dict[str, Any]:
+        """A new login: the open session starts its next turn with the new token."""
+        await self.refresh_auth()
+        if self.session:
+            self.session.env = claude_env(self.paths.claude_token_file)
+        await self.push_state()
+        return self.auth_status
+
     async def refresh_auth(self) -> dict[str, Any]:
         claude = await login.status(self.paths.claude_token_file)
         gh: dict[str, Any] = {"installed": shutil.which("gh") is not None, "logged_in": False}
@@ -727,14 +737,12 @@ class App:
             finally:
                 self.setup_token.close()
                 self.setup_token = None
-            await self.refresh_auth()
-            await self.push_state()
-            return self.auth_status
+            return await self._after_login()
         if name == "login.token":
             login.save_token(self.paths.claude_token_file, str(p.get("token", "")))
-            await self.refresh_auth()
-            await self.push_state()
-            return self.auth_status
+            return await self._after_login()
+        if name == "login.status":
+            return await self._after_login()
         if name == "login.cancel":
             if self.setup_token:
                 self.setup_token.close()
