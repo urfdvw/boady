@@ -100,6 +100,22 @@ def test_hard_block_bash(cmd, blocked):
     assert (hard_block("Bash", {"command": cmd}, ROOT) is not None) == blocked
 
 
+@pytest.mark.parametrize(
+    "pattern,blocked",
+    [
+        ("{/etc,src}/*", True),
+        ("src/{a,/etc/passwd}", True),
+        ("{~/.ssh,src}/*", True),
+        ("{..,src}/*", True),
+        ("src/{a,b}.py", False),
+        ("**/*.py", False),
+        ("src/x..y.py", False),
+    ],
+)
+def test_glob_brace_alternatives_stay_inside(pattern, blocked):
+    assert (hard_block("Glob", {"pattern": pattern}, ROOT) is not None) == blocked
+
+
 def test_hard_block_git_dir():
     assert hard_block("Write", {"file_path": "/tmp/proj/.git/hooks/pre-commit"}, ROOT)
     assert hard_block("Edit", {"file_path": ".git/config"}, ROOT)

@@ -71,6 +71,12 @@ def _inside(root: Path, p: str | None) -> bool:
     return is_within(path, root)
 
 
+def _glob_leaves(pattern: str) -> bool:
+    """Brace alternatives are expanded by the Glob tool, so ``{/etc,src}/*`` would reach
+    ``/etc`` although the pattern as a whole looks relative (code review follow-up)."""
+    return bool(re.search(r"[{,]\s*[/~]", pattern)) or ".." in re.split(r"[/{},]", pattern)
+
+
 def parse_command(command: str) -> list[str] | None:
     """``parse_bash``, with a leading ``git --literal-pathspecs`` reduced to ``git``."""
     argv = parse_bash(command)
@@ -173,6 +179,8 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
         for p in _path_args(tool, inp):
             if p and not _inside(root, p):
                 return f"outside_project: {p} is outside the project; boady only works inside it."
+        if tool == "Glob" and _glob_leaves(str(inp.get("pattern") or "")):
+            return "outside_project: the pattern can reach outside the project (absolute or .. alternatives)."
         if tool in ("Edit", "Write") and in_git_dir(root, Path(inp.get("file_path") or "")):
             return "Writing inside .git is not allowed."
         return None
