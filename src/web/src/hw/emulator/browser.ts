@@ -287,11 +287,12 @@ export async function startBoard(b: VirtualBoard, env: EmulatorEnv = browserEnv(
   worker.postMessage({ type: "start", firmware, flash, uid: fromHex(b.uid), inputs });
   try {
     await host.ready();
+    // a new board's first image is saved at once; if that fails the board is not started
+    // (code review #17: the worker kept running and a retry started a second one)
+    if (!flash) await saveFlash(b.id, await host.flash());
   } catch (e) {
     host.stop();
     throw e;
   }
-  const link = new EmulatorLink(host, { runtime: b.runtime, firmware: b.firmwareLabel, board: b.id }, (f) => saveFlash(b.id, f));
-  if (!flash) await saveFlash(b.id, await host.flash());
-  return link;
+  return new EmulatorLink(host, { runtime: b.runtime, firmware: b.firmwareLabel, board: b.id }, (f) => saveFlash(b.id, f));
 }

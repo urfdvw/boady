@@ -165,6 +165,19 @@ describe("virtual boards in IndexedDB (D52)", () => {
     expect((await loadFlash(b.id))![0]).toBe(7);
   });
 
+  it("a new board whose first image cannot be read is stopped (code review #17)", async () => {
+    const b = await createBoard({ name: "dies", runtime: "micropython", uf2: { bytes: uf2(), name: "d.uf2" } });
+    const w = new FakeWorker();
+    const started = startBoard(b, { fetch: async () => ({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }), worker: () => w, storage: null });
+    for (let i = 0; i < 50 && !w.sent.some((m) => m.type === "start"); i++) await new Promise((r) => setTimeout(r, 10));
+    w.reply({ type: "ready" });
+    for (let i = 0; i < 50 && !w.sent.some((m) => m.type === "flash"); i++) await new Promise((r) => setTimeout(r, 10));
+    w.crash("worker died");
+    await expect(started).rejects.toThrow();
+    expect(w.sent.some((m) => m.type === "stop")).toBe(true);
+    expect(await loadFlash(b.id)).toBeFalsy();
+  });
+
   it("a board with a saved image is never flashed again (D52, code review #8)", async () => {
     const b = await createBoard({ name: "kept", runtime: "circuitpython" });
     await saveFlash(b.id, new Uint8Array(2 * 1024 * 1024).fill(9));
