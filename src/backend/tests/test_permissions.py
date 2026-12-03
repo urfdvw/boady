@@ -101,7 +101,7 @@ def test_hard_block_tools(tool, inp, blocked):
         ("git fetch file:///etc", True),
         ("git fetch FILE://localhost/srv/repo", True),
         ("git remote add x file:relative", True),
-        ("git fetch file:///tmp/proj/src", False),
+        ("git fetch file:///tmp/proj/src", True),  # code review #34: no file: remotes at all
         ("git grep -n -e open", False),
         # no false positives on values (code review #16)
         ("git grep -eOrder", False),
@@ -172,11 +172,43 @@ def test_nested_repositories_and_local_remotes_are_refused(tmp_path):
         "git checkout HEAD -- n/.git/config",
     ):
         assert hard_block("Bash", {"command": cmd}, root), cmd
+    (root / ".git" / "config").write_text('[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/x/y.git\n')
+    (root / "lib").mkdir()
+    (root / "n.git").mkdir()
+    for cmd in (
+        # code review #34: a remote added before its directory exists, file: URLs, bare repositories
+        "git remote add x b",
+        "git remote add x file://" + str(root / "b"),
+        "git remote set-url origin file://" + str(root / "b"),
+        "git remote set-url --push origin b",
+        "git push n.git",
+        "git push b main",
+        "git fetch --repo=b",
+        "git push --repo b",
+        "git fetch -j 2 b",
+        "git pull ext::sh",
+        "git remote add x C:repo",
+    ):
+        assert hard_block("Bash", {"command": cmd}, root), cmd
     for cmd in ("git push", "git push origin main", "git fetch origin", "git pull --ff-only", "git remote -v",
-                "git remote add up https://github.com/x/y.git", "git push origin HEAD:refs/heads/x", "git add src/.gitignore"):
+                "git remote add up https://github.com/x/y.git", "git push origin HEAD:refs/heads/x", "git add src/.gitignore",
+                # code review #37: branches and remotes named like a directory are not paths
+                "git push origin lib", "git fetch origin src", "git remote remove lib", "git push -u origin lib",
+                "git remote add gh git@github.com:x/y.git", "git push ssh://git@example.com/x.git main",
+                "git fetch --depth 1 origin", "git pull origin main"):
         assert hard_block("Bash", {"command": cmd}, root) is None, cmd
     assert hard_block("Write", {"file_path": "src/.gitignore"}, root) is None
     assert hard_block("Write", {"file_path": "src/my.github/x.py"}, root) is None
+
+
+def test_the_agent_env_refuses_the_file_transport(tmp_path):
+    """Code review #34: the second guard against local repositories is in the agent's env."""
+    from boady.agent import claude_env
+
+    env = claude_env(tmp_path / "token")
+    n = int(env["GIT_CONFIG_COUNT"])
+    pairs = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(n)}
+    assert pairs["protocol.file.allow"] == "never"
 
 
 def test_git_arguments_cannot_reach_git_dir(tmp_path):

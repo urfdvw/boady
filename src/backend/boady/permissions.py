@@ -177,18 +177,75 @@ def _bad_target(root: Path, a: str) -> bool:
 
 # subcommands that talk to another repository: a local path as the other side would run
 # that repository's hooks and settings (code review #21)
-GIT_TRANSPORT = {"push", "fetch", "pull", "remote"}
+# Remote repositories (code review #21, #34, #37). push / fetch / pull name the repository
+# in their first positional argument (or --repo); remote add / set-url name a URL. That
+# argument must be a configured remote or a network URL: a local path, a file: URL or a
+# name that is not a remote (git then takes it as a path) would let git run the hooks
+# and config of a repository planted in the project. Other positionals are refspecs.
+GIT_REPO_FIRST = {"push", "fetch", "pull"}
+# options of push / fetch / pull that take a separate value (so it is not the repository)
+GIT_VALUE_OPTS = {"-o", "--push-option", "--server-option", "--repo", "--depth", "--deepen", "--shallow-since",
+                  "--shallow-exclude", "-j", "--jobs", "--negotiation-tip", "--refmap", "--filter",
+                  "-s", "--strategy", "-X", "--strategy-option", "--submodule-prefix", "--recurse-submodules-default"}
+NET_SCHEMES = ("https://", "http://", "ssh://", "git://", "git+ssh://", "ssh+git://")
+_SCP = re.compile(r"^(?:[A-Za-z0-9._~-]+@)?[A-Za-z0-9][A-Za-z0-9.-]+:(?!:)")  # host:path (ssh)
+
+
+def _network_url(a: str) -> bool:
+    low = a.lower()
+    if low.startswith(NET_SCHEMES):
+        return True
+    return bool(_SCP.match(a)) and not low.startswith("file:")
+
+
+def _remotes(root: Path) -> set[str]:
+    try:
+        text = (root / ".git" / "config").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    return set(re.findall(r'^\s*\[\s*remote\s+"([^"\n]+)"\s*\]', text, flags=re.M))
+
+
+def _positionals(args: list[str], value_opts: set[str]) -> tuple[list[str], list[str]]:
+    """(positionals, values of --repo) of ``args``; ``--`` ends the options."""
+    pos: list[str] = []
+    repos: list[str] = []
+    skip: str | None = None
+    for i, a in enumerate(args):
+        if skip is not None:
+            if skip == "--repo":
+                repos.append(a)
+            skip = None
+            continue
+        if a == "--":
+            pos.extend(args[i + 1 :])
+            break
+        if a.startswith("-"):
+            name, eq, value = a.partition("=")
+            if name == "--repo" and eq:
+                repos.append(value)
+            elif a in value_opts:
+                skip = a
+            continue
+        pos.append(a)
+    return pos, repos
 
 
 def _local_repo_arg(root: Path, sub: str, argv: list[str]) -> bool:
-    if sub not in GIT_TRANSPORT:
-        return False
-    for a in argv:
-        if a.startswith("-"):
-            continue
-        a = a.split(":", 1)[0] if sub == "push" and not a.startswith((".", "/")) else a
-        if a.startswith((".", "/", "~")) or (a and (root / a).is_dir()):
-            return True
+    """True if the command names a repository that is not a configured remote or a network URL."""
+    if sub in GIT_REPO_FIRST:
+        pos, repos = _positionals(argv, GIT_VALUE_OPTS)
+        named = repos + pos[:1]
+        remotes = _remotes(root)
+        return any(not (r in remotes or _network_url(r)) for r in named)
+    if sub == "remote" and argv:
+        verb, rest = argv[0], argv[1:]
+        if verb == "add":
+            pos, _ = _positionals(rest, {"-t", "-m"})
+            return len(pos) >= 2 and not _network_url(pos[1])
+        if verb == "set-url":
+            pos, _ = _positionals(rest, set())
+            return any(not _network_url(u) for u in pos[1:])
     return False
 
 
@@ -290,7 +347,7 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
         if denied:
             return f"git option {denied} is not allowed (it writes files or runs programs)."
     if _local_repo_arg(root, argv[1], argv[2:]):
-        return "git may only push to, fetch from or add remote repositories, not a directory on this computer."
+        return "git may only push to, fetch from or add network repositories (https://, ssh://, git://, host:path) or configured remotes, not a path or file: URL on this computer."
     if _args_leave_root(argv, root):
         return "outside_project: an argument points outside the project or into .git."
     return None

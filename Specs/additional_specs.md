@@ -221,6 +221,8 @@ Phase 1 does not depend on any pre-check result (desktop, no hardware), so it wa
 
 **D61 — Connect screen wording and the overlay (implementation).** Without an open project the connect screen is a full page. With a project open it covers the tabs, which stay mounted (chat, editor state, the running turn). It says "The board was disconnected" only after a board was ready in this page; a page opened (or reloaded) while the backend has a project open but no board says "Connect a board" and names the open project. After the board is ready, a new or cloned project shows the one first-sync question (board → local, local → board, not now).
 
+**D62 — Agent git: remote repositories (implementation, code review round 2).** push / fetch / pull may name only a configured remote (from the project's `.git/config`) or a network URL (`https://`, `http://`, `ssh://`, `git://`, `host:path`), in their first positional argument or `--repo`; `remote add` / `set-url` only a network URL. A local path, a `file:` URL or a name that is not a remote is refused: git would run the hooks and config of a repository planted in the project (#21, #34). Other positionals are refspecs and are not checked as paths, so a branch named like a directory works (#37). Second guard: the agent's environment sets `protocol.file.allow=never` through `GIT_CONFIG_COUNT`/`KEY`/`VALUE`. Writes into any `.git` path part (nested repositories too) are refused.
+
 ## Pre-check checklist (needs Master)
 
 Record each result below. If any step fails, stop and report before phase 2. (Results: see the next section.)
