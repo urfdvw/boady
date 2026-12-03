@@ -77,6 +77,8 @@ class ToolContext:
     binding: Callable[[], Any] = lambda: None
     # (CircuitPython version, board id) from the mirror's boot_out.txt, for circup
     board_info: Callable[[], Any] = lambda: None
+    # the board UID the open project is bound to, or None
+    project_board: Callable[[], str | None] = lambda: None
 
 
 def _ok(data: Any) -> dict[str, Any]:
@@ -245,9 +247,19 @@ async def save_to_device(ctx: ToolContext, paths: list[str] | None = None) -> di
     return out
 
 
+def _other_board(ctx: ToolContext, m: Mirror) -> None:
+    """A mirror read from another board than the project's says nothing about its board
+    (the project was rebound and the read failed; code review #9)."""
+    bound, read = ctx.project_board(), m.meta().get("board_uid")
+    if read and bound and read != bound:
+        raise HardwareError("refresh_needed: the mirror was read from another board; read the project's board first")
+
+
 def device_diff(ctx: ToolContext, path: str | None = None) -> dict[str, Any]:
-    """Unsaved files, or one file's diff (mirror = board as ``a/``, local as ``b/``)."""
+    """Unsaved files, or one file's diff (mirror = board as ``a/``, local as ``b/``).
+    A mirror not completely read is still shown, with a note."""
     root, m = _open(ctx)
+    _other_board(ctx, m)
     src = _src(root)
     meta = m.meta()
     out: dict[str, Any] = {"mirror_time": meta.get("time"), "mirror_board": meta.get("board_uid")}
@@ -268,6 +280,7 @@ async def discard_changes(ctx: ToolContext, paths: list[str] | None = None) -> d
     root, m = _open(ctx)
     if not m.meta().get("complete"):
         raise HardwareError("refresh_needed: the board has not been read yet")
+    _other_board(ctx, m)
     src = _src(root)
     scope = _scope(paths, m.unsaved(src))
     if not scope:

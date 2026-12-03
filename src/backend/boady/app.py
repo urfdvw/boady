@@ -73,6 +73,7 @@ class App:
         # a DeviceState is replaced on every attach/detach, so its identity names one connection
         self.tool_ctx.binding = lambda: (self.project.id if self.project else None, id(self.bridge.device), self.bridge.device.uid)
         self.tool_ctx.project_info = lambda: (self.project.type, self.project.mpy_version) if self.project else None
+        self.tool_ctx.project_board = lambda: self.project.board_uid if self.project else None
         self._tasks: set[asyncio.Task] = set()
         self._state_seq = itertools.count(1)
         self._state_sent = 0

@@ -335,3 +335,18 @@ async def test_a_save_that_fails_halfway_leaves_the_mirror_stale(env, board):
         await mcp_tools.discard_changes(app.tool_ctx, ["code.py"])
     st = await ws.wait(lambda m: m["type"] == "state" and m["board"]["stale"], timeout=10)
     assert st
+
+
+async def test_a_mirror_of_another_board_is_neither_diffed_nor_discarded(env, board):
+    """Code review #9: after a rebind whose read failed, the mirror still holds the old
+    board's files; "Don't save" must not write them into src/."""
+    app, client = env
+    ws = await connect(client, app.token)
+    await project_on_real_board(ws, {"code.py": b"from board A"})
+    (app.project.path / "src" / "code.py").write_text("local")
+    app.project = app.table.update(app.project.id, board_uid="OTHERBOARD")
+    with pytest.raises(mcp_tools.HardwareError, match="another board"):
+        await mcp_tools.discard_changes(app.tool_ctx, ["code.py"])
+    with pytest.raises(mcp_tools.HardwareError, match="another board"):
+        mcp_tools.device_diff(app.tool_ctx, "code.py")
+    assert (app.project.path / "src" / "code.py").read_text() == "local"
