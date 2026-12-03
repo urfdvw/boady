@@ -18,6 +18,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function fake(projectId: string, disk: { text: string }) {
   let listener: ((paths: string[], project?: string) => void) | null = null;
   const writes: string[] = [];
+  const projects: string[] = [];
   let release: (() => void) | null = null;
   const b = {
     state: {
@@ -30,6 +31,7 @@ function fake(projectId: string, disk: { text: string }) {
     },
     holdWrites: false,
     writes,
+    projects,
     changed: (paths: string[]) => listener?.(paths, projectId),
     release: () => release?.(),
     onFilesChanged: (fn: any) => ((listener = fn), () => (listener = null)),
@@ -37,6 +39,7 @@ function fake(projectId: string, disk: { text: string }) {
       if (name === "file.read") return { path: p.path, text: disk.text };
       if (name === "file.write") {
         writes.push(p.text);
+        projects.push(p.project);
         if (b.holdWrites) await new Promise<void>((r) => (release = r));
         disk.text = p.text;
         return {};
@@ -102,4 +105,16 @@ it("ignores the echo of its own write and keeps typing that is not written yet",
   await act(async () => b.changed(["src/code.py"]));
   expect(editorText(host)).toBe("typed");
   expect(disk.text).toBe("typed");
+});
+
+it("a write flushed after a project switch names the project it was typed in (code review #25)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-c", disk);
+  setOpen("files-c", { path: "src/code.py", file: { text: "v1" }, text: "typed in C", saved: "v1" });
+  render(b);
+  b.state.project = { id: "files-d" }; // another project opened before the write went out
+  roots.splice(0).forEach((f) => f()); // the tab closes: its pending write is flushed
+  await act(async () => sleep(10));
+  expect(b.writes).toEqual(["typed in C"]);
+  expect(b.projects).toEqual(["files-c"]);
 });

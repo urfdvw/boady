@@ -46,7 +46,9 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   const makeSaver = (p: string, initial: string) => {
     saver.current?.dispose();
     const s = new AutoSaver(
-      (body) => backend.action("file.write", { path: p, text: body }),
+      // the project this tab was opened for: a write flushed after a switch is refused by
+      // the backend (project_changed) instead of landing in the new project (code review, #25)
+      (body) => backend.action("file.write", { path: p, text: body, ...(projectId ? { project: projectId } : {}) }),
       initial,
       undefined,
       () => setTick((n) => n + 1),
