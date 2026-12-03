@@ -37,6 +37,8 @@ class DeviceState:
     version: str | None = None  # firmware version from identification
     mpy_version: int | None = None
     channel: str | None = None  # "msc" | "serial" (decided by the frontend)
+    virtual: str | None = None  # id of the virtual board, None for a real board (D52)
+    fs: str | None = None  # CircuitPython filesystem access found by the frontend: serial | msc | switch (D51)
     identifying: bool = False
     error: str | None = None
     last_sync: dict[str, Any] | None = None

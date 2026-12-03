@@ -24,10 +24,11 @@ class Project:
     type: str
     session_id: str
     board_uid: str | None = None
-    board: str | None = None  # cache of boady.json "board": "usb" | "rp2040js"
     mpy_version: int | None = None
     created_at: float = field(default_factory=time.time)
     last_opened: float | None = None
+    permission_level: str = "write_protect"  # "write_protect" | "auto" (D50)
+    initial_sync_pending: bool = False  # set at create / clone until the one sync question is answered (D51)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

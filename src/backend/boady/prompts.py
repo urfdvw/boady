@@ -11,11 +11,11 @@ def load(rel: str, root: Path = PROMPTS_DIR) -> str:
     return (root / rel).read_text(encoding="utf-8")
 
 
-def system_prompt(project_type: str, board: str | None = None) -> str:
-    """Boady system prompt: common rules + type specifics (+ the emulator's limits
-    for a test project, ``board == "rp2040js"``)."""
+def system_prompt(project_type: str, virtual_board: bool = False) -> str:
+    """Boady system prompt: common rules + type specifics (+ the emulator's notes while
+    a virtual board is connected, D52)."""
     text = load("system/common.md") + "\n\n" + load(f"system/{project_type}.md")
-    if board == "rp2040js":
+    if virtual_board:
         text += "\n\n" + load("system/rp2040js.md")
     return text
 

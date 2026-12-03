@@ -52,6 +52,10 @@ class Paths:
         return self.home / "claude_oauth_token"
 
     @property
+    def mirrors_dir(self) -> Path:
+        return self.home / "mirrors"
+
+    @property
     def audit_log(self) -> Path:
         return self.home / "audit.log"
 

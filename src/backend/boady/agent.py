@@ -136,8 +136,14 @@ class AgentSession:
         env: dict[str, str],
         audit: Callable[[str], None] | None = None,
         client_factory: Callable[[ClaudeAgentOptions], Any] = ClaudeSDKClient,
+        level_of: Callable[[], str] | None = None,
+        virtual_board: Callable[[], bool] | None = None,
     ):
         self.project = project
+        # the project's permission level, read at every tool call (switching takes effect at once)
+        self.level_of = level_of or (lambda: permissions.DEFAULT_LEVEL)
+        # whether the connected board is a virtual one (adds the emulator's notes to the prompt)
+        self.virtual_board = virtual_board or (lambda: False)
         self.emit = emit
         self.ask_permission = ask_permission
         self.mcp_server = mcp_server
@@ -163,8 +169,7 @@ class AgentSession:
     def build_options(self) -> ClaudeAgentOptions:
         root = self.root
         claude_md = projects.own_file(root, "CLAUDE.md")  # never through a link (review 9)
-        # board kind straight from boady.json: the first connection may have fixed it after this session was created
-        append = prompts.system_prompt(self.project.type, projects.read_board(root))
+        append = prompts.system_prompt(self.project.type, self.virtual_board())
         if claude_md is not None:
             append += "\n\n# Project CLAUDE.md (loaded by boady)\n\n" + claude_md.read_text(encoding="utf-8", errors="replace")
         opts = ClaudeAgentOptions(
@@ -206,7 +211,7 @@ class AgentSession:
         return {}
 
     async def _can_use_tool(self, name: str, tinput: dict[str, Any], context: Any):
-        if permissions.classify(name, tinput, self.root) == "allow":
+        if permissions.classify(name, self.level_of()) == "allow":
             return PermissionResultAllow(updated_input=tinput)
         allowed, message = await self.ask_permission(name, tinput, getattr(context, "tool_use_id", None) or "")
         if allowed:

@@ -29,7 +29,7 @@ async def test_create_micropython_and_errors(tmp_path):
         await projects.create(tmp_path, "y", "arduino")
 
 
-async def test_git_status_diff_commit_reset(tmp_path):
+async def test_git_status_diff_commit(tmp_path):
     root = await projects.create(tmp_path, "p", "circuitpython")
     (root / "src" / "code.py").write_text("print('changed')\n")
     (root / "src" / "new.py").write_text("x = 1\n")
@@ -39,19 +39,11 @@ async def test_git_status_diff_commit_reset(tmp_path):
     d = await gitops.diff(root)
     assert "+print('changed')" in d and "+x = 1" in d and "DESIGN.md" in d
     assert "+x = 1" in await gitops.diff(root, "src/new.py")
-    await gitops.reset_file(root, "src/new.py")
-    assert not (root / "src" / "new.py").exists()
-    await gitops.reset_file(root, "DESIGN.md")
-    assert (root / "DESIGN.md").exists()
     h = await gitops.commit(root, "change code")
     assert len(h) == 40
     log = await gitops.log(root)
     assert [c["subject"] for c in log] == ["change code", "Create boady project"]
-    (root / "src" / "code.py").write_text("again")
-    (root / "src" / "tmp.py").write_text("t")
-    await gitops.reset_all(root)
     assert await gitops.status(root) == []
-    assert not (root / "src" / "tmp.py").exists()
 
 
 async def test_push_without_remote(tmp_path):
@@ -86,46 +78,32 @@ async def test_clone_with_boady_json(tmp_path):
     src = await _make_source_repo(tmp_path, True)
     pdir = tmp_path / "projects"
     pdir.mkdir()
-
-    async def never(_root):
-        raise AssertionError("classifier must not run")
-
-    root, name, t = await projects.clone(pdir, str(src), set(), never)
+    root, name, t = await projects.clone(pdir, str(src), set(), "circuitpython")
     assert (name, t) == ("source", "circuitpython")
+    assert await gitops.status(root) == []  # nothing is added to a clone (D51)
 
 
-async def test_clone_classified_and_rejected(tmp_path):
-    src = await _make_source_repo(tmp_path, False)
+async def test_clone_only_accepts_boady_projects_of_the_boards_runtime(tmp_path):
+    """D51: no boady.json, or another runtime than the connected board's: refused."""
     pdir = tmp_path / "projects"
     pdir.mkdir()
-
-    async def cp(_root):
-        return {"type": "circuitpython", "reason": "imports board"}
-
-    root, name, t = await projects.clone(pdir, str(src), {"source"}, cp)
-    assert name == "source-2" and t == "circuitpython"
-    assert json.loads((root / "boady.json").read_text())["type"] == "circuitpython"
-    # boady.json is left uncommitted (git is manual)
-    assert {"path": "boady.json", "status": "added"} in await gitops.status(root)
-
-    async def reject(_root):
-        return {"type": "reject", "reason": "not a microcontroller project"}
-
-    with pytest.raises(projects.ProjectError, match="repo_unfit"):
-        await projects.clone(pdir, str(src), set(), reject)
+    plain = await _make_source_repo(tmp_path, False)
+    with pytest.raises(projects.ProjectError, match="not_a_boady_project"):
+        await projects.clone(pdir, str(plain), set(), "circuitpython")
     assert not (pdir / "source").exists()
+    boady = await _make_source_repo(tmp_path / "b", True)
+    with pytest.raises(projects.ProjectError, match="type_mismatch"):
+        await projects.clone(pdir, str(boady), set(), "micropython")
+    assert not (pdir / "source").exists()
+    root, name, t = await projects.clone(pdir, str(boady), {"source"}, "circuitpython")
+    assert name == "source-2" and t == "circuitpython"
 
 
 async def test_clone_bad_url(tmp_path):
     with pytest.raises(projects.ProjectError):
-        await projects.clone(tmp_path, "--upload-pack=evil", set(), None)
+        await projects.clone(tmp_path, "--upload-pack=evil", set(), "circuitpython")
     with pytest.raises(projects.ProjectError, match="clone_failed"):
-        await projects.clone(tmp_path, str(tmp_path / "nope"), set(), None)
-
-
-def test_parse_verdict():
-    assert projects.parse_verdict('blah\n{"type": "micropython", "reason": "machine"}')["type"] == "micropython"
-    assert projects.parse_verdict("no json")["type"] == "reject"
+        await projects.clone(tmp_path, str(tmp_path / "nope"), set(), "circuitpython")
 
 
 def test_name_from_url():
@@ -152,31 +130,6 @@ def test_delete_dir_guard(tmp_path):
         projects.delete_dir(tmp_path / "projects", tmp_path / "elsewhere")
 
 
-async def test_reset_file_refuses_outside_paths(tmp_path):
-    """Review finding 8: 'demo' must not treat 'demo-other' as inside."""
-    from boady import files
-
-    root = await projects.create(tmp_path, "demo", "circuitpython")
-    other = tmp_path / "demo-other"
-    other.mkdir()
-    (other / "keep.txt").write_text("keep")
-    for bad in ("../demo-other/keep.txt", ".git/config", "src/../../demo-other/keep.txt"):
-        with pytest.raises(files.PathError):
-            await gitops.reset_file(root, bad)
-    assert (other / "keep.txt").read_text() == "keep"
-
-
-async def test_reset_renamed_file(tmp_path):
-    """Review finding 9: resetting a rename restores the source."""
-    root = await projects.create(tmp_path, "r", "circuitpython")
-    subprocess.run(["git", "mv", "src/code.py", "src/renamed.py"], cwd=root, check=True)
-    st = await gitops.status(root)
-    assert st == [{"path": "src/renamed.py", "status": "renamed", "from": "src/code.py"}]
-    await gitops.reset_file(root, "src/renamed.py")
-    assert (root / "src" / "code.py").exists() and not (root / "src" / "renamed.py").exists()
-    assert await gitops.status(root) == []
-
-
 async def test_clone_with_src_symlink_is_unfit(tmp_path):
     """Review 2, finding 2: cloned repos keep symlinks; a src link is refused."""
     src = tmp_path / "source"
@@ -194,27 +147,6 @@ async def test_clone_with_src_symlink_is_unfit(tmp_path):
 
 
 
-async def test_reset_untracked_symlink_removes_the_link_only(tmp_path):
-    """Review 6, finding 3: resetting src/alias.py -> main.py deleted main.py."""
-    root = await projects.create(tmp_path, "lnk", "micropython")
-    main = root / "src" / "main.py"
-    main.write_text("uncommitted edit\n")
-    (root / "src" / "alias.py").symlink_to("main.py")
-    await gitops.reset_file(root, "src/alias.py")
-    assert not (root / "src" / "alias.py").is_symlink()
-    assert main.read_text() == "uncommitted edit\n"
-
-
-async def test_reset_untracked_link_pointing_outside(tmp_path):
-    root = await projects.create(tmp_path / "p", "lnk2", "circuitpython")
-    outside = tmp_path / "outside.txt"
-    outside.write_text("keep")
-    (root / "src" / "out.txt").symlink_to(outside)
-    await gitops.reset_file(root, "src/out.txt")
-    assert not (root / "src" / "out.txt").is_symlink()
-    assert outside.read_text() == "keep"
-
-
 async def test_boady_json_through_a_link_is_neither_read_nor_written(tmp_path):
     """Review 9, finding 1: the first connection must not rewrite a file outside the project."""
     root = tmp_path / "proj"
@@ -222,9 +154,7 @@ async def test_boady_json_through_a_link_is_neither_read_nor_written(tmp_path):
     outside = tmp_path / "outside.json"
     outside.write_text(json.dumps({"type": "circuitpython"}))
     (root / "boady.json").symlink_to(outside)
-    assert projects.read_type(root) is None and projects.read_board(root) is None
-    with pytest.raises(projects.ProjectError, match="unsafe_project_file"):
-        projects.write_board(root, "rp2040js")
+    assert projects.read_type(root) is None
     with pytest.raises(projects.ProjectError, match="unsafe_project_file"):
         projects.write_type(root, "micropython")
     assert json.loads(outside.read_text()) == {"type": "circuitpython"}
@@ -248,78 +178,89 @@ async def test_clone_refuses_linked_metadata(tmp_path):
     pdir = tmp_path / "projects"
     pdir.mkdir()
 
-    async def never(_root):
-        raise AssertionError("classifier must not run")
-
     with pytest.raises(projects.ProjectError, match="CLAUDE.md is a symbolic link"):
-        await projects.clone(pdir, str(src), set(), never)
+        await projects.clone(pdir, str(src), set(), "circuitpython")
     assert not (pdir / "linked").exists()
 
 
-async def test_clone_adds_only_the_missing_project_documents(tmp_path):
-    """Master 2026-11-25 (D44): a clone gets the documents a new project has, never
-    overwriting what the repository has (any spelling), never through a link, no code."""
-    src = tmp_path / "docs"
-    (src / "src").mkdir(parents=True)
-    (src / "src" / "main.py").write_text("print(1)\n")
-    (src / "boady.json").write_text('{"type": "micropython"}')
-    (src / "readme.md").write_text("their readme\n")  # README.md under another spelling
-    (src / "CLAUDE.md").write_text("their rules\n")
-    for cmd in (["git", "init", "-q", "-b", "main"], ["git", "add", "-A"], ["git", "commit", "-qm", "init"]):
-        subprocess.run(cmd, cwd=src, check=True)
-    pdir = tmp_path / "projects"
-    pdir.mkdir()
-
-    async def never(_root):
-        raise AssertionError("classifier must not run")
-
-    root, name, t = await projects.clone(pdir, str(src), set(), never)
-    assert (root / "CLAUDE.md").read_text() == "their rules\n"
-    assert (root / "readme.md").read_text() == "their readme\n"
-    assert sorted(p.name for p in root.iterdir() if p.name.lower() == "readme.md") == ["readme.md"]
-    assert (root / "DESIGN.md").read_text().strip()  # the new-project template
-    assert (root / "src" / "CIRCUIT.md").is_file()
-    assert sorted(p.name for p in (root / "src").iterdir()) == ["CIRCUIT.md", "main.py"]  # no code added
-    status = {f["path"]: f["status"] for f in await gitops.status(root)}
-    assert status == {"DESIGN.md": "added", "src/CIRCUIT.md": "added"}  # uncommitted: the user decides
-
-
-def test_fill_missing_docs_skips_links(tmp_path):
-    root = tmp_path / "p"
-    (root / "src").mkdir(parents=True)
-    (root / "DESIGN.md").symlink_to(tmp_path / "nowhere.md")  # dangling: a write would create it
-    (root / "lib").mkdir()
-    added = projects.fill_missing_docs(root, "p", "circuitpython")
-    assert sorted(added) == ["CLAUDE.md", "README.md", "src/CIRCUIT.md"]
-    assert not (tmp_path / "nowhere.md").exists()
-    (root / "src" / "CIRCUIT.md").unlink()
-    (root / "src").rename(root / "real_src")
-    (root / "src").symlink_to(root / "real_src", target_is_directory=True)
-    assert projects.fill_missing_docs(root, "p", "circuitpython") == []  # src/ is a link: left alone
-
-
 async def test_file_names_are_never_pathspecs(tmp_path):
-    """Review 15: ':code.py' restored code.py (losing its edit), ':!x' everything but x,
-    and an untracked '[ab].py' took a.py and b.py out of the index."""
+    """Review 15: boady's git commands take file names literally (':code.py' is not code.py,
+    '[ab].py' is not a.py and b.py)."""
     repo = tmp_path / "r"
     repo.mkdir()
     await gitops.init(repo)
-    for n in ("code.py", ":code.py", "a.py", "b.py", "x", ":!x"):
+    for n in ("code.py", ":code.py", "a.py", "b.py"):
         (repo / n).write_text("v1\n")
     await gitops.commit(repo, "init")
-    for n in ("code.py", ":code.py", "a.py", "b.py", "x", ":!x"):
-        (repo / n).write_text("edited\n")
+    (repo / ":code.py").write_text("edited\n")
     (repo / "[ab].py").write_text("untracked\n")
+    d = await gitops.diff(repo, ":code.py")
+    assert "+edited" in d and "a/code.py" not in d
+    d = await gitops.diff(repo, "[ab].py")
+    assert "+untracked" in d and "a/a.py" not in d
 
-    await gitops.reset_file(repo, ":code.py")
-    assert (repo / ":code.py").read_text() == "v1\n" and (repo / "code.py").read_text() == "edited\n"
-    await gitops.reset_file(repo, ":!x")
-    assert (repo / ":!x").read_text() == "v1\n"
-    assert all((repo / n).read_text() == "edited\n" for n in ("code.py", "a.py", "b.py", "x"))
-    await gitops.reset_file(repo, "[ab].py")
-    assert not (repo / "[ab].py").exists()
-    st = {f["path"]: f["status"] for f in await gitops.status(repo)}
-    assert st == {"code.py": "modified", "a.py": "modified", "b.py": "modified", "x": "modified"}
-    d = await gitops.diff(repo, "a.py")
-    assert "a.py" in d and "b.py" not in d
-    assert ":code.py" not in await gitops.diff(repo, "code.py")
+
+async def _remote_pair(tmp_path):
+    """A bare remote with one boady project cloned twice (two machines)."""
+    bare = tmp_path / "remote.git"
+    seed = await projects.create(tmp_path / "seed", "p", "circuitpython")
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
+    subprocess.run(["git", "remote", "add", "origin", str(bare)], cwd=seed, check=True)
+    await gitops.push(seed)
+    a, b = tmp_path / "a", tmp_path / "b"
+    for d in (a, b):
+        subprocess.run(["git", "clone", "-q", str(bare), str(d)], check=True)
+    return a, b
+
+
+async def test_pull_fast_forward_and_not(tmp_path):
+    a, b = await _remote_pair(tmp_path)
+    (a / "src" / "code.py").write_text("from a\n")
+    await gitops.commit_push(a, "a changes code")
+    await gitops.pull(b)
+    assert (b / "src" / "code.py").read_text() == "from a\n"
+    # both sides commit: not a fast-forward
+    (a / "src" / "code.py").write_text("a again\n")
+    await gitops.commit_push(a, "a again")
+    (b / "DESIGN.md").write_text("b local commit\n")
+    await gitops.commit(b, "b commits")
+    with pytest.raises(Exception, match="pull_not_ff"):
+        await gitops.pull(b)
+
+
+async def test_pull_keeps_uncommitted_edits(tmp_path):
+    a, b = await _remote_pair(tmp_path)
+    (a / "src" / "code.py").write_text("from a\n")
+    await gitops.commit_push(a, "a")
+    (b / "DESIGN.md").write_text("uncommitted\n")
+    await gitops.pull(b)
+    assert (b / "DESIGN.md").read_text() == "uncommitted\n"
+    assert (b / "src" / "code.py").read_text() == "from a\n"
+
+
+async def test_commit_push_message_typed_generated_and_no_remote(tmp_path):
+    a, _ = await _remote_pair(tmp_path)
+    (a / "src" / "code.py").write_text("typed\n")
+    res = await gitops.commit_push(a, "typed message")
+    assert res["message"] == "typed message" and res["pushed"] and len(res["hash"]) == 40
+    seen = {}
+
+    async def gen(stat, diff):
+        seen["stat"], seen["diff"] = stat, diff
+        return "Generated message\nignored second line"
+
+    (a / "src" / "code.py").write_text("generated\n")
+    res = await gitops.commit_push(a, "", gen)
+    assert res["message"].startswith("Generated message") and "code.py" in seen["stat"] and "+generated" in seen["diff"]
+    log = await gitops.log(a)
+    assert log[0]["subject"] == "Generated message"
+    # nothing to commit but a remote: only pushes
+    res = await gitops.commit_push(a, "")
+    assert res["hash"] is None and res["pushed"]
+    # without a remote it only commits; with nothing to commit it refuses
+    solo = await projects.create(tmp_path / "solo", "s", "micropython")
+    (solo / "src" / "main.py").write_text("x\n")
+    res = await gitops.commit_push(solo, "local only")
+    assert res["pushed"] is False and res["hash"]
+    with pytest.raises(ValueError, match="nothing_to_commit"):
+        await gitops.commit_push(solo, "")

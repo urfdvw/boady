@@ -111,13 +111,10 @@ def test_decode_wait_for():
 async def _ctx():
     b, sent = await _bridge_with_frontend()
 
-    async def confirm(what, detail):
-        return True
-
     async def changed():
         return None
 
-    return ToolContext(bridge=b, project_dir=lambda: None, confirm=confirm, on_mirror_changed=changed), sent
+    return ToolContext(bridge=b, project_dir=lambda: None, on_mirror_changed=changed), sent
 
 
 async def test_read_repl_wait_for_understands_ctrl_escapes(tool_handlers):
@@ -165,10 +162,13 @@ async def test_tool_schemas_accept_real_calls_through_the_sdk(sdk_run_tool):
     # validated, then refused by the handler for a reason other than the schema
     for name, args in [
         ("write_repl", {"data": "\\x03"}),
-        ("sync_from_device", {"paths": ["data.txt"]}),
-        ("sync_from_device", {}),
+        ("sync_to_device", {"paths": ["data.txt"]}),
         ("sync_to_device", {}),
-        ("compare_with_device", {}),
+        ("refresh_from_device", {}),
+        ("device_diff", {}),
+        ("device_diff", {"path": "code.py"}),
+        ("discard_changes", {"paths": ["code.py"]}),
+        ("discard_changes", {}),
         ("install_library", {"names": ["adafruit_bme280"]}),
         ("list_libraries", {}),
     ]:
@@ -179,7 +179,9 @@ async def test_tool_schemas_accept_real_calls_through_the_sdk(sdk_run_tool):
         ("read_repl", {"since": "zero"}),
         ("write_repl", {}),
         ("install_library", {"names": "x"}),
-        ("sync_from_device", {"paths": "data.txt"}),
+        ("sync_to_device", {"paths": "data.txt"}),
+        ("discard_changes", {"paths": "code.py"}),
+        ("device_diff", {"path": 3}),
     ]:
         err, text = await call(name, args)
         assert err and "Input validation error" in text, (name, args, text)

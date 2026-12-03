@@ -32,7 +32,7 @@ def fake_circup(tmp_path, monkeypatch):
         import sys
         args = sys.argv[1:]
         open({str(log)!r}, "a").write(" ".join(args) + "\\n")
-        cmd = args[2]
+        cmd = args[6]  # --path P --cpy-version V --board-id B <cmd>
         if cmd == "freeze":
             print("adafruit_bme280==2.6.0")
         elif cmd == "list":
@@ -46,23 +46,34 @@ def fake_circup(tmp_path, monkeypatch):
     return log
 
 
+BOARD = ("9.2.1", "adafruit_qtpy_rp2040")
+
+
 async def test_circup_calls(tmp_path, fake_circup):
+    """circup gets the version and board id from the mirror's boot_out.txt (D49); src/ needs none."""
     src = tmp_path / "proj" / "src"
     src.mkdir(parents=True)
-    with pytest.raises(libraries.LibraryError, match="no_boot_out"):
+    with pytest.raises(libraries.LibraryError, match="no_board_info"):
         await libraries.list_installed("circuitpython", src)
-    (src / "boot_out.txt").write_text("Adafruit CircuitPython 9.2.1\n")
-    libs = await libraries.list_installed("circuitpython", src)
+    libs = await libraries.list_installed("circuitpython", src, board=BOARD)
     assert libs == [{"name": "adafruit_bme280", "version": "2.6.0", "latest": "2.6.27", "outdated": True, "reason": "Minor Version"}]
-    assert await libraries.search("circuitpython", src, "bme") == ["adafruit_bme280"]
-    await libraries.install("circuitpython", src, ["adafruit_bme280"])
-    await libraries.update("circuitpython", src)
-    await libraries.uninstall("circuitpython", src, ["adafruit_bme280"])
+    assert await libraries.search("circuitpython", src, "bme", board=BOARD) == ["adafruit_bme280"]
+    await libraries.install("circuitpython", src, ["adafruit_bme280"], board=BOARD)
+    await libraries.update("circuitpython", src, board=BOARD)
+    await libraries.uninstall("circuitpython", src, ["adafruit_bme280"], board=BOARD)
     calls = fake_circup.read_text().splitlines()
-    assert all(c.startswith(f"--path {src} ") for c in calls)
-    assert calls[-3:] == [f"--path {src} install adafruit_bme280", f"--path {src} update --all", f"--path {src} uninstall adafruit_bme280"]
+    head = f"--path {src} --cpy-version 9.2.1 --board-id adafruit_qtpy_rp2040 "
+    assert all(c.startswith(head) for c in calls)
+    assert calls[-3:] == [head + "install adafruit_bme280", head + "update --all", head + "uninstall adafruit_bme280"]
     with pytest.raises(libraries.LibraryError, match="invalid_name"):
-        await libraries.install("circuitpython", src, ["--evil"])
+        await libraries.install("circuitpython", src, ["--evil"], board=BOARD)
+
+
+def test_board_from_boot_out():
+    text = "Adafruit CircuitPython 10.3.2 on 2025-10-01; Raspberry Pi Pico with rp2040\r\nBoard ID:raspberry_pi_pico\r\nUID:E660\r\n"
+    assert libraries.board_from_boot_out(text) == ("10.3.2", "raspberry_pi_pico")
+    assert libraries.board_from_boot_out(None) is None
+    assert libraries.board_from_boot_out("garbage") is None
 
 
 async def test_mip_into_mirror(tmp_path):
@@ -167,14 +178,13 @@ async def test_library_tool_installs_bundle_names_never_local_files(tmp_path, fa
     root = tmp_path / "proj"
     src = root / "src"
     src.mkdir(parents=True)
-    (src / "boot_out.txt").write_text("Adafruit CircuitPython 9.2.1\n")
     outside = tmp_path / "secret.py"
     outside.write_text("SECRET = 1\n")
     (root / "sensor.py").symlink_to(outside)
     (root / "helper").mkdir()
     for name in ("sensor.py", "anything.mpy", "helper"):
         with pytest.raises(libraries.LibraryError, match="invalid_name"):
-            await libraries.install("circuitpython", src, [name])
+            await libraries.install("circuitpython", src, [name], board=BOARD)
     assert not fake_circup.exists() or "install" not in fake_circup.read_text()
-    await libraries.install("circuitpython", src, ["adafruit_bme280"])
+    await libraries.install("circuitpython", src, ["adafruit_bme280"], board=BOARD)
     assert "install adafruit_bme280" in fake_circup.read_text()

@@ -1,12 +1,12 @@
-"""Git operations on a project mirror. All are triggered manually (user action
-or an agent tool call the user approved); nothing here runs automatically."""
+"""Git operations on the local git (the project repository). All are triggered
+manually: a user action or an agent tool call; nothing here runs automatically.
+The UI has only pull and add-all + commit + push, plus publish (D49)."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
 
-from . import files
 from .proc import ProcError, run
 
 
@@ -120,37 +120,6 @@ async def commit(repo: Path, message: str) -> str:
     return (await git(repo, "rev-parse", "HEAD")).strip()
 
 
-async def _reset_one(repo: Path, path: str) -> None:
-    tracked_in_head = (await has_commits(repo)) and (
-        await run([*GIT, "cat-file", "-e", f"HEAD:{path}"], cwd=repo)
-    ).ok
-    if tracked_in_head:
-        await git(repo, "restore", "--staged", "--worktree", "--source=HEAD", "--", path)
-    else:
-        await run([*GIT, "rm", "-q", "--cached", "--ignore-unmatch", "--", path], cwd=repo)
-        target = files.entry(repo, path)  # the link itself, never what it points to
-        if target.is_symlink() or target.is_file():
-            target.unlink()
-
-
-async def reset_file(repo: Path, path: str) -> None:
-    """Discard changes to one path; a rename is undone on both ends."""
-    files.entry(repo, path)  # refuses paths outside the project and inside .git (links not followed)
-    entry = next((e for e in await status(repo) if e["path"] == path), None)
-    await _reset_one(repo, path)
-    if entry and entry.get("from"):
-        files.entry(repo, entry["from"])
-        await _reset_one(repo, entry["from"])
-
-
-async def reset_all(repo: Path) -> None:
-    if await has_commits(repo):
-        await git(repo, "reset", "-q", "--hard", "HEAD")
-    else:
-        await run([*GIT, "rm", "-rq", "--cached", "--ignore-unmatch", "."], cwd=repo)
-    await git(repo, "clean", "-fdq")
-
-
 async def remotes(repo: Path) -> list[str]:
     return [r for r in (await git(repo, "remote")).split() if r]
 
@@ -161,6 +130,51 @@ async def push(repo: Path) -> str:
     branch = (await git(repo, "rev-parse", "--abbrev-ref", "HEAD")).strip()
     res = await run([*GIT, "push", "-u", "origin", branch], cwd=repo, check=True, timeout=600)
     return (res.stderr + res.stdout).strip()
+
+
+async def pull(repo: Path) -> str:
+    """``git pull --ff-only --autostash`` from the tracked upstream (the main branch)."""
+    if not await remotes(repo):
+        raise ProcError(["git"], _fake("no_remote: this project has no remote"))
+    res = await run([*GIT, "pull", "--ff-only", "--autostash"], cwd=repo, timeout=600)
+    out = (res.stdout + res.stderr).strip()
+    if not res.ok:
+        low = out.lower()
+        if "not possible to fast-forward" in low or "diverg" in low or "non-fast-forward" in low:
+            raise ProcError(["git"], _fake("pull_not_ff: local and remote both have new commits; ask Claude to merge them"))
+        raise ProcError(["git"], _fake(out or f"git pull failed ({res.code})"))
+    return out
+
+
+DIFF_LIMIT = 8000
+
+Generate = Callable[[str, str], Awaitable[str]]
+
+
+async def commit_push(repo: Path, message: str, generate: Generate | None = None) -> dict[str, Any]:
+    """add -A, commit (message typed, or generated from the staged diff when empty),
+    and push when there is a remote. Without changes it only pushes (or refuses)."""
+    await git(repo, "add", "-A")
+    has_remote = bool(await remotes(repo))
+    staged = not (await run([*GIT, "diff", "--cached", "--quiet"], cwd=repo)).ok or not await has_commits(repo)
+    out: dict[str, Any] = {"hash": None, "message": None, "pushed": False}
+    if staged:
+        msg = message.strip()
+        if not msg:
+            if generate is None:
+                raise ValueError("commit message is empty")
+            stat = await git(repo, "diff", "--cached", "--stat")
+            diff = (await git(repo, "diff", "--cached"))[:DIFF_LIMIT]
+            generated = (await generate(stat, diff)).strip().splitlines()
+            msg = (generated[0].strip() if generated else "") or "Update project"
+        out["hash"] = await commit(repo, msg)
+        out["message"] = msg
+    elif not has_remote:
+        raise ValueError("nothing_to_commit")
+    if has_remote:
+        out["output"] = await push(repo)
+        out["pushed"] = True
+    return out
 
 
 def _fake(msg: str):

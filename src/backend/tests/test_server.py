@@ -1,6 +1,7 @@
 """Protocol tests over a real WebSocket with a fake Claude client."""
 
 import asyncio
+import base64
 import json
 
 import pytest
@@ -16,15 +17,38 @@ class WS:
     def __init__(self, ws):
         self.ws = ws
         self.inbox: list[dict] = []
+        # a fake board answering hw requests (path -> bytes), or None to leave them to the test
+        self.board: dict[str, bytes] | None = None
+        self.hw_log: list[dict] = []
 
     async def send(self, msg):
         await self.ws.send_str(json.dumps(msg))
 
     async def recv(self, timeout=5):
-        m = await self.ws.receive(timeout=timeout)
-        if m.type.name != "TEXT":
-            return {"type": f"_{m.type.name}"}
-        return json.loads(m.data)
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while True:
+            m = await self.ws.receive(timeout=max(0.01, end - loop.time()))
+            if m.type.name != "TEXT":
+                return {"type": f"_{m.type.name}"}
+            data = json.loads(m.data)
+            if data.get("type") == "hw.request" and self.board is not None:
+                self.hw_log.append(data)
+                await self.send({"type": "hw.response", "id": data["id"], "ok": True, "result": self._answer(data)})
+                continue
+            return data
+
+    def _answer(self, req):
+        op, params = req["op"], req.get("params") or {}
+        if op == "fs.read_all":
+            return {"files": {k: base64.b64encode(v).decode() for k, v in self.board.items()}, "channel": "serial"}
+        if op == "fs.apply":
+            for k, v in (params.get("files") or {}).items():
+                self.board[k] = base64.b64decode(v)
+            for k in params.get("delete") or []:
+                self.board.pop(k, None)
+            return {"written": sorted(params.get("files") or {}), "deleted": sorted(params.get("delete") or []), "channel": "serial", "restarted": False}
+        return {}
 
     async def wait(self, pred, timeout=5):
         loop = asyncio.get_running_loop()
@@ -58,6 +82,24 @@ async def connect(client, token):
     return ws
 
 
+VIRTUAL_UID = "E66038B713849D31"
+
+
+async def attach_virtual(ws, files=None, runtime="circuitpython", uid=VIRTUAL_UID, board_id="v1"):
+    """Connect a virtual board (never identified, D52) answering hw requests from ``files``."""
+    ws.board = dict(files or {})
+    await ws.send({"type": "device.attached", "usb": {}, "ports": ["repl"],
+                   "virtual": {"id": board_id, "uid": uid, "runtime": runtime, "version": "10.3.2", "mpy": 6}})
+
+
+async def board_and_project(ws, name="p", runtime="circuitpython", files=None, rid="create", uid=VIRTUAL_UID):
+    await attach_virtual(ws, files, runtime, uid=uid)
+    await ws.wait(lambda m: m["type"] == "project.select_required")
+    res = await ws.action("project.create", {"name": name}, rid)
+    assert res["ok"], res
+    return res["result"]["project"]["id"]
+
+
 async def test_bad_token_closes(env):
     app, client = env
     ws = await connect(client, "wrong")
@@ -84,62 +126,67 @@ async def test_single_frontend(env):
     assert (await ws1.wait(lambda m: m["type"] == "replaced"))["type"] == "replaced"
 
 
-async def test_create_project_chat_and_permission(env, fake_client):
-    app, client = env
+def _save_script(outcome):
+    """The agent asks to save (sync_to_device); the decision is recorded."""
 
     async def script(c, text):
-        # an edit outside the project needs approval
-        res = await c.options.can_use_tool("Write", {"file_path": "/etc/x", "content": "y"}, None)
-        await c.queue.put(AssistantMessage(content=[ToolUseBlock(id="t1", name="Write", input={"file_path": "/etc/x"})], model="m"))
+        res = await c.options.can_use_tool("mcp__boady__sync_to_device", {}, None)
+        outcome["res"] = res
+        await c.queue.put(AssistantMessage(content=[ToolUseBlock(id="t1", name="mcp__boady__sync_to_device", input={})], model="m"))
         await c.queue.put(UserMessage(content=[ToolResultBlock(tool_use_id="t1", content=res.behavior, is_error=res.behavior == "deny")]))
         await c.queue.put(AssistantMessage(content=[TextBlock(text=f"echo: {text}")], model="m"))
-        await c.queue.put(ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1, session_id=c.options.session_id))
+        await c.queue.put(ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1, session_id="s"))
 
-    fake_client.script = script
+    return script
+
+
+async def test_create_project_chat_and_permission(env, fake_client):
+    app, client = env
+    outcome = {}
+    fake_client.script = _save_script(outcome)
     ws = await connect(client, app.token)
     await ws.wait(lambda m: m["type"] == "hello.ok")
-    res = await ws.action("project.create", {"name": "blinky", "type": "circuitpython"})
-    assert res["ok"], res
-    pid = res["result"]["project"]["id"]
+    pid = await board_and_project(ws, "blinky")
     st = await ws.wait(lambda m: m["type"] == "state" and m["project"] is not None)
-    assert st["project"]["name"] == "blinky"
+    assert st["project"]["name"] == "blinky" and st["project"]["permission_level"] == "write_protect"
     assert any(e["path"] == "src/code.py" for e in st["tree"])
 
+    # write-protect: the agent's save asks
     await ws.send({"type": "user_message", "text": "hi"})
     req = await ws.wait(lambda m: m["type"] == "permission_request")
-    assert req["tool"] == "Write" and req["input"]["file_path"] == "/etc/x"
+    assert req["tool"] == "mcp__boady__sync_to_device" and req["kind"] == "tool"
     await ws.send({"type": "permission_reply", "request_id": req["request_id"], "allow": False})
     end = await ws.wait(lambda m: m.get("kind") == "turn_end")
-    assert end["result"]["subtype"] == "success"
+    assert end["result"]["subtype"] == "success" and outcome["res"].behavior == "deny"
     items = [m["item"] for m in ws.inbox if m.get("kind") == "item"]
-    kinds = [i["kind"] for i in items]
-    assert kinds[0] == "user" and "tool_use" in kinds and "tool_result" in kinds
     assert any(i["kind"] == "assistant" and i["text"] == "echo: hi" for i in items)
-    tr = next(i for i in items if i["kind"] == "tool_result")
-    assert tr["content"] == "deny" and tr["is_error"]
+
+    # full auto: switched at once, no card
+    assert (await ws.action("project.set_permission", {"level": "auto"}, "lvl"))["ok"]
+    ws.inbox.clear()
+    await ws.send({"type": "user_message", "text": "again"})
+    await ws.wait(lambda m: m.get("kind") == "turn_end")
+    assert outcome["res"].behavior == "allow"
+    assert not any(m["type"] == "permission_request" for m in ws.inbox)
+    assert not (await ws.action("project.set_permission", {"level": "nope"}, "bad"))["ok"]
 
     # system prompt + CLAUDE.md injected; no filesystem settings; session id preset
     opts = fake_client.instances[-1].options
     assert opts.setting_sources == []
-    assert "boady" in opts.system_prompt["append"] and "Project CLAUDE.md" in opts.system_prompt["append"]
+    append = opts.system_prompt["append"]
+    assert "boady" in append and "Project CLAUDE.md" in append and "virtual board" in append
     assert opts.session_id == app.table.get(pid).session_id and opts.resume is None
     assert "boady" in opts.mcp_servers
 
 
 async def test_pending_permission_resent_on_reconnect(env, fake_client):
     app, client = env
-    got = asyncio.Event()
-
-    async def script(c, text):
-        res = await c.options.can_use_tool("Read", {"file_path": "/etc/hosts"}, None)
-        got.set()
-        await c.queue.put(ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1, session_id="s"))
-
-    fake_client.script = script
+    outcome = {}
+    fake_client.script = _save_script(outcome)
     ws = await connect(client, app.token)
     await ws.wait(lambda m: m["type"] == "hello.ok")
-    assert (await ws.action("project.create", {"name": "p", "type": "micropython"}))["ok"]
-    await ws.send({"type": "user_message", "text": "read hosts"})
+    await board_and_project(ws, "p", "micropython")
+    await ws.send({"type": "user_message", "text": "save it"})
     req = await ws.wait(lambda m: m["type"] == "permission_request")
     await ws.ws.close()
 
@@ -147,10 +194,10 @@ async def test_pending_permission_resent_on_reconnect(env, fake_client):
     req2 = await ws2.wait(lambda m: m["type"] == "permission_request")
     assert req2["request_id"] == req["request_id"]
     hist = await ws2.wait(lambda m: m.get("kind") == "history")
-    assert hist["running"] is True and hist["items"][0]["text"] == "read hosts"
+    assert hist["running"] is True and any(i.get("text") == "save it" for i in hist["items"])
     await ws2.send({"type": "permission_reply", "request_id": req2["request_id"], "allow": True})
-    await asyncio.wait_for(got.wait(), 5)
     await ws2.wait(lambda m: m.get("kind") == "turn_end")
+    assert outcome["res"].behavior == "allow"
 
 
 async def test_interrupt_denies_pending_and_calls_client(env, fake_client):
@@ -158,12 +205,11 @@ async def test_interrupt_denies_pending_and_calls_client(env, fake_client):
     outcome = {}
 
     async def script(c, text):
-        res = await c.options.can_use_tool("Read", {"file_path": "/etc/hosts"}, None)
-        outcome["res"] = res
+        outcome["res"] = await c.options.can_use_tool("mcp__boady__sync_to_device", {}, None)
 
     fake_client.script = script
     ws = await connect(client, app.token)
-    assert (await ws.action("project.create", {"name": "p", "type": "circuitpython"}))["ok"]
+    await board_and_project(ws)
     await ws.send({"type": "user_message", "text": "x"})
     await ws.wait(lambda m: m["type"] == "permission_request")
     await ws.send({"type": "interrupt"})
@@ -182,8 +228,7 @@ async def test_session_resumes_after_backend_restart(paths, fake_client, monkeyp
     client = TestClient(TestServer(make_app(app, web_dir=tmp_path / "noweb")))
     await client.start_server()
     ws = await connect(client, app.token)
-    res = await ws.action("project.create", {"name": "keep", "type": "circuitpython"})
-    pid = res["result"]["project"]["id"]
+    pid = await board_and_project(ws, "keep")
     sid = app.table.get(pid).session_id
     await client.close()
 
@@ -194,7 +239,9 @@ async def test_session_resumes_after_backend_restart(paths, fake_client, monkeyp
     await client2.start_server()
     ws2 = await connect(client2, app2.token)
     st = await ws2.wait(lambda m: m["type"] == "state")
-    assert st["project"]["id"] == pid  # last project reopened
+    assert st["project"] is None  # starting the app never opens a project by itself (D51)
+    await attach_virtual(ws2)  # the same board: its project opens
+    await ws2.wait(lambda m: m["type"] == "state" and (m["project"] or {}).get("id") == pid)
     await ws2.send({"type": "user_message", "text": "again"})
     for _ in range(100):
         if fake_client.instances and fake_client.instances[-1].queries:
@@ -205,10 +252,110 @@ async def test_session_resumes_after_backend_restart(paths, fake_client, monkeyp
     await client2.close()
 
 
+async def test_create_and_clone_need_an_identified_board(env):
+    app, client = env
+    ws = await connect(client, app.token)
+    r = await ws.action("project.create", {"name": "x"}, "c")
+    assert not r["ok"] and "no_board" in r["error"]
+    r = await ws.action("project.clone", {"url": "https://example.invalid/x.git"}, "k")
+    assert not r["ok"] and "no_board" in r["error"]
+
+
+async def test_new_project_takes_the_boards_runtime_and_asks_initial_sync_once(env):
+    app, client = env
+    ws = await connect(client, app.token)
+    pid = await board_and_project(ws, "mp", "micropython", files={"main.py": b"print('board')\n", "boot.py": b"# b\n"})
+    p = app.table.get(pid)
+    assert p.type == "micropython" and p.board_uid == VIRTUAL_UID and p.initial_sync_pending
+    st = await ws.wait(lambda m: m["type"] == "state" and m["board"]["complete"])
+    assert {e["path"]: e["status"] for e in st["board"]["status"]} == {
+        "main.py": "modified", "boot.py": "board_only", "CIRCUIT.md": "local_only"}
+    r = await ws.action("project.initial_sync", {"direction": "to_local"}, "is")
+    assert r["ok"], r
+    root = p.path / "src"
+    assert (root / "main.py").read_text() == "print('board')\n" and (root / "boot.py").exists()
+    assert not (root / "CIRCUIT.md").exists()
+    assert not app.table.get(pid).initial_sync_pending
+    again = await ws.action("project.initial_sync", {"direction": "to_board"}, "is2")
+    assert not again["ok"] and "initial_sync_done" in again["error"]
+    assert not any(m["type"] == "permission_request" for m in ws.inbox)  # user actions never ask
+
+
+async def test_initial_sync_to_board_and_none(env):
+    app, client = env
+    ws = await connect(client, app.token)
+    await board_and_project(ws, "a", files={"old.py": b"x"})
+    r = await ws.action("project.initial_sync", {"direction": "to_board"}, "tb")
+    assert r["ok"] and r["result"]["deleted"] == ["old.py"]
+    assert set(ws.board) == {"code.py", "CIRCUIT.md"}
+    ws2 = await connect(client, app.token)
+    await board_and_project(ws2, "b", files={"keep.py": b"k"}, rid="c2", uid="0000000000000009")
+    assert (await ws2.action("project.initial_sync", {"direction": "none"}, "n"))["ok"]
+    assert ws2.board == {"keep.py": b"k"}
+
+
+async def test_disconnect_keeps_the_project_and_the_same_board_resumes(env, fake_client):
+    app, client = env
+    started = asyncio.Event()
+
+    async def script(c, text):
+        started.set()  # a turn that keeps running
+
+    fake_client.script = script
+    ws = await connect(client, app.token)
+    pid = await board_and_project(ws)
+    await ws.send({"type": "user_message", "text": "long work"})
+    await asyncio.wait_for(started.wait(), 5)
+    await ws.send({"type": "device.detached"})
+    st = await ws.wait(lambda m: m["type"] == "state" and not m["device"]["attached"] and m["project"])
+    assert st["project"]["id"] == pid and app.session.running  # nothing else changes
+    r = await ws.action("board.save", {}, "s")
+    assert not r["ok"] and "not connected" in r["error"].lower()
+    await attach_virtual(ws, ws.board)
+    await ws.wait(lambda m: m["type"] == "state" and m["device"]["attached"] and (m["project"] or {}).get("id") == pid)
+    assert app.session.running and not fake_client.instances[-1].interrupted
+
+
+async def test_another_board_closes_the_project(env, fake_client):
+    app, client = env
+    fake_client.script = None
+    ws = await connect(client, app.token)
+    pid = await board_and_project(ws)
+    await ws.send({"type": "device.detached"})
+    await ws.wait(lambda m: m["type"] == "state" and not m["device"]["attached"])
+    await attach_virtual(ws, {}, uid="0000000000000002", board_id="v2")
+    sel = await ws.wait(lambda m: m["type"] == "project.select_required")
+    assert sel["reason"] == "unknown_board" and app.project is None
+    # opening the project from the list rebinds it to this board
+    r = await ws.action("project.select", {"id": pid}, "sel")
+    assert r["ok"] and app.table.get(pid).board_uid == "0000000000000002"
+
+
+async def test_select_refuses_another_runtime(env):
+    app, client = env
+    ws = await connect(client, app.token)
+    pid = await board_and_project(ws, "cp", "circuitpython")
+    await ws.send({"type": "device.detached"})
+    await attach_virtual(ws, {}, runtime="micropython", uid="0000000000000003", board_id="v3")
+    await ws.wait(lambda m: m["type"] == "project.select_required")
+    r = await ws.action("project.select", {"id": pid}, "s")
+    assert not r["ok"] and "runtime_mismatch" in r["error"]
+    assert app.table.get(pid).board_uid == VIRTUAL_UID
+
+
+async def test_virtual_board_is_never_identified(env, fake_client):
+    app, client = env
+    ws = await connect(client, app.token)
+    await attach_virtual(ws)
+    await ws.wait(lambda m: m["type"] == "project.select_required")
+    assert fake_client.instances == []  # no identification call
+    assert app.bridge.device.uid == VIRTUAL_UID and app.bridge.device.virtual == "v1"
+
+
 async def test_file_and_git_actions(env):
     app, client = env
     ws = await connect(client, app.token)
-    assert (await ws.action("project.create", {"name": "g", "type": "circuitpython"}))["ok"]
+    await board_and_project(ws, "g")
     assert (await ws.action("file.write", {"path": "src/code.py", "text": "print(2)\n"}, "w"))["ok"]
     r = await ws.action("file.read", {"path": "src/code.py"}, "r")
     assert r["result"]["text"] == "print(2)\n"
@@ -216,31 +363,42 @@ async def test_file_and_git_actions(env):
     assert not bad["ok"]
     d = await ws.action("git.diff", {"path": "src/code.py"}, "d")
     assert "+print(2)" in d["result"]["diff"]
-    c = await ws.action("git.commit", {"message": "two"}, "c")
-    assert c["ok"]
-    nr = await ws.action("git.reset_all", {}, "nr")
-    assert not nr["ok"]  # needs confirm
-    p = await ws.action("git.push", {}, "p")
-    assert not p["ok"] and "no remote" in p["error"]
+    c = await ws.action("git.commit_push", {"message": "two"}, "c")
+    assert c["ok"] and c["result"]["pushed"] is False and c["result"]["message"] == "two"
+    for removed in ("git.reset_all", "git.reset_file", "git.commit", "git.push", "device.pull", "device.push"):
+        r = await ws.action(removed, {}, removed)
+        assert not r["ok"] and "unknown action" in r["error"], removed
+    p = await ws.action("git.pull", {}, "p")
+    assert not p["ok"] and "no_remote" in p["error"]
+
+
+async def test_file_create_delete_rename(env):
+    app, client = env
+    ws = await connect(client, app.token)
+    pid = await board_and_project(ws, "f")
+    root = app.table.get(pid).path
+    assert (await ws.action("file.create", {"path": "src/lib/new.py"}, "c"))["ok"]
+    assert (root / "src/lib/new.py").read_text() == ""
+    assert not (await ws.action("file.create", {"path": "src/lib/new.py"}, "c2"))["ok"]
+    assert (await ws.action("file.rename", {"from": "src/lib/new.py", "to": "src/other.py"}, "r"))["ok"]
+    assert (root / "src/other.py").exists() and not (root / "src/lib/new.py").exists()
+    assert (await ws.action("file.delete", {"path": "src/lib"}, "d"))["ok"]
+    assert not (root / "src/lib").exists()
+    assert not (await ws.action("file.delete", {"path": ".git"}, "g"))["ok"]
+    changed = await ws.wait(lambda m: m["type"] == "files.changed")
+    assert changed["project"] == pid and changed["paths"]
 
 
 async def test_delete_project(env):
     app, client = env
     ws = await connect(client, app.token)
-    res = await ws.action("project.create", {"name": "d", "type": "circuitpython"})
-    pid = res["result"]["project"]["id"]
+    pid = await board_and_project(ws, "d")
     root = app.table.get(pid).path
+    mirror = app.paths.mirrors_dir / pid
+    assert mirror.is_dir()
     assert not (await ws.action("project.delete", {"id": pid}, "x"))["ok"]
     assert (await ws.action("project.delete", {"id": pid, "confirm": True}, "y"))["ok"]
-    assert not root.exists() and app.table.get(pid) is None and app.project is None
-
-
-async def test_device_tools_report_not_connected(env):
-    app, client = env
-    ws = await connect(client, app.token)
-    assert (await ws.action("project.create", {"name": "h", "type": "circuitpython"}))["ok"]
-    r = await ws.action("device.pull", {}, "dp")
-    assert not r["ok"] and "not connected" in r["error"].lower()
+    assert not root.exists() and not mirror.exists() and app.table.get(pid) is None and app.project is None
 
 
 async def test_pairing_reset(env):
@@ -268,10 +426,13 @@ async def test_action_result_goes_to_the_asking_window(env, monkeypatch):
     monkeypatch.setattr(projects, "create", slow_create)
     ws1 = await connect(client, app.token)
     await ws1.wait(lambda m: m["type"] == "hello.ok")
-    await ws1.send({"type": "action", "id": "a1", "action": "project.create", "params": {"name": "slow", "type": "circuitpython"}})
+    await attach_virtual(ws1)
+    await ws1.wait(lambda m: m["type"] == "project.select_required")
+    await ws1.send({"type": "action", "id": "a1", "action": "project.create", "params": {"name": "slow"}})
     await asyncio.sleep(0.05)
     ws2 = await connect(client, app.token)  # page reloaded: replaces ws1
     await ws2.wait(lambda m: m["type"] == "hello.ok")
+    await attach_virtual(ws2)  # the reloaded page reconnects its board
     gate.set()
     await ws2.wait(lambda m: m["type"] == "state" and m["project"] is not None, timeout=10)
     with pytest.raises(asyncio.TimeoutError):

@@ -15,23 +15,17 @@ import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from claude_agent_sdk import (
-    AssistantMessage,
-    ClaudeAgentOptions,
-    ClaudeSDKClient,
-    PermissionResultAllow,
-    PermissionResultDeny,
-    ResultMessage,
-    TextBlock,
-)
+from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 
-from . import files, gitops, sync, identify, libraries, mcp_tools, pairing, projects, prompts
-from .agent import AgentSession, claude_env, cli_path
+from . import commitmsg, files, gitops, identify, libraries, login, mcp_tools, pairing, permissions, projects, sync
+from .agent import AgentSession, claude_env
 from .config import PROJECT_TYPES, Paths
 from .hardware import DeviceState, HardwareBridge, HardwareError
 from .proc import ProcError, run
+from .mirror import Mirror
 from .project_table import Project, ProjectTable
-from .util import is_within, read_json, write_json
+from .util import read_json, write_json
+from .watcher import Watcher
 
 log = logging.getLogger("boady.app")
 
@@ -55,7 +49,8 @@ class App:
         paths.ensure()
         self.token = pairing.load_or_create_token(paths.token_file)
         self.table = ProjectTable(paths.table_file)
-        self.prefs: dict[str, Any] = read_json(paths.prefs_file, {"language": "en", "last_project": None})
+        self.prefs: dict[str, Any] = read_json(paths.prefs_file, {"language": "en"})
+        self.prefs.pop("last_project", None)  # the app never reopens a project by itself (D51)
         self.client_factory = client_factory
         self.conn: Connection | None = None
         self.bridge = HardwareBridge()
@@ -68,15 +63,13 @@ class App:
         self.tool_ctx = mcp_tools.ToolContext(
             bridge=self.bridge,
             project_dir=lambda: self.project.path if self.project else None,
-            confirm=self.confirm,
             on_mirror_changed=self.push_state,
         )
         self.auth_status: dict[str, Any] = {"claude": None, "github": None}
         self.tool_ctx.on_synced = self.on_synced
         self.tool_ctx.board_error = self.board_error
-        self.tool_ctx.get_baseline = self.get_baseline
-        self.tool_ctx.set_baseline = self.set_baseline
-        self.tool_ctx.get_baseline_texts = self.get_baseline_texts
+        self.tool_ctx.mirror = self.mirror
+        self.tool_ctx.board_info = self.board_info
         # a DeviceState is replaced on every attach/detach, so its identity names one connection
         self.tool_ctx.binding = lambda: (self.project.id if self.project else None, id(self.bridge.device), self.bridge.device.uid)
         self.tool_ctx.project_info = lambda: (self.project.type, self.project.mpy_version) if self.project else None
@@ -84,6 +77,9 @@ class App:
         self._state_seq = itertools.count(1)
         self._state_sent = 0
         self._identify_task: asyncio.Task | None = None
+        self.watcher: Watcher | None = None
+        self.setup_token: login.SetupToken | None = None
+        self._auth_checked = False
 
     # ------------------------------------------------------------------ io
     async def send(self, msg: dict[str, Any]) -> None:
@@ -122,11 +118,8 @@ class App:
         conn.hw = dict(hello.get("hw") or {})
         self.bridge.attach_frontend(self.send)
         await conn.send({"type": "hello.ok", "version": VERSION})
-        if self.project is None and self.prefs.get("last_project") and self.table.get(self.prefs["last_project"]):
-            try:
-                await self.open_project(self.prefs["last_project"], announce=False)
-            except Exception as e:
-                log.warning("could not reopen last project: %s", e)
+        if not self._auth_checked:
+            await self.refresh_auth()
         await self.resync()
         return True
 
@@ -163,8 +156,21 @@ class App:
             "auth": self.auth_status,
             "tree": [],
             "git": {"status": [], "log": [], "remotes": []},
+            "board": {"status": [], "mirror_time": None, "stale": True, "complete": False},
         }
         if p and p.path.is_dir():
+            try:
+                m = self.mirror()
+                if m is not None:
+                    meta = m.meta()
+                    state["board"] = {
+                        "status": m.status(sync.mirror_src(p.path)),
+                        "mirror_time": meta.get("time"),
+                        "complete": bool(meta.get("complete")),
+                        "stale": not meta.get("complete") or meta.get("board_uid") != self.bridge.device.uid,
+                    }
+            except Exception as e:
+                log.warning("mirror state failed: %s", e)
             try:
                 state["tree"] = files.tree(p.path)
                 state["git"] = {
@@ -178,8 +184,9 @@ class App:
 
     def _project_info(self, p: Project) -> dict[str, Any]:
         return {
-            "id": p.id, "name": p.name, "type": p.type, "board": p.board, "board_uid": p.board_uid,
+            "id": p.id, "name": p.name, "type": p.type, "board_uid": p.board_uid,
             "last_opened": p.last_opened, "created_at": p.created_at, "dir": p.dir,
+            "permission_level": p.permission_level, "initial_sync_pending": p.initial_sync_pending,
         }
 
     async def push_state(self) -> None:
@@ -223,10 +230,6 @@ class App:
     async def ask_tool_permission(self, tool: str, tinput: dict[str, Any], tool_use_id: str) -> tuple[bool, str]:
         return await self._ask("tool", {"tool": tool, "input": tinput, "tool_use_id": tool_use_id})
 
-    async def confirm(self, what: str, detail: dict[str, Any]) -> bool:
-        allowed, _ = await self._ask("confirm", {"what": what, "detail": detail})
-        return allowed
-
     def resolve_permission(self, rid: str, allow: bool, message: str = "") -> None:
         entry = self.pending_perms.get(rid)
         if entry and not entry[0].done():
@@ -237,7 +240,7 @@ class App:
             self.resolve_permission(rid, False, message)
 
     # ------------------------------------------------------------- projects
-    async def open_project(self, project_id: str, announce: bool = True, device_check: bool = True) -> Project:
+    async def open_project(self, project_id: str, announce: bool = True) -> Project:
         p = self.table.get(project_id)
         if p is None:
             raise projects.ProjectError("unknown_project")
@@ -248,31 +251,39 @@ class App:
             raise projects.ProjectError("boady_json_missing")
         if actual != p.type:
             p = self.table.update(p.id, type=actual)
-        board = projects.read_board(p.path)
-        if board != p.board:
-            p = self.table.update(p.id, board=board)
         if self.project and self.project.id == p.id and self.session:
             self.select_required = None
             return p
         await self.close_project()
         self.project = self.table.update(p.id, last_opened=time.time())
-        self.prefs["last_project"] = p.id
-        self.save_prefs()
         self.select_required = None
         server, names = mcp_tools.build_server(self.tool_ctx)
+        pid = p.id
         self.session = AgentSession(
             self.project, self.emit_agent, self.ask_tool_permission, server, names,
             env=claude_env(self.paths.claude_token_file), audit=self.audit, client_factory=self.client_factory,
+            level_of=lambda: (self.table.get(pid).permission_level if self.table.get(pid) else permissions.DEFAULT_LEVEL),
+            virtual_board=lambda: bool(self.bridge.device.virtual),
         )
         self.session.on_turn_end = self._turn_ended
         self.session.on_tool_result = self.push_state
+        self.watcher = Watcher(p.path, lambda paths, pid=pid: self.files_changed(pid, paths))
+        self.watcher.start()
         if announce:
             await self.resync()
-        if device_check and self.bridge.device.uid:
-            self._spawn(self.project_for_device(explicit=True))
         return self.project
 
+    async def files_changed(self, project_id: str, paths: list[str]) -> None:
+        """Seamless local git <-> UI (D49): tell the page which files changed on disk."""
+        if not self.project or self.project.id != project_id:
+            return
+        await self.send({"type": "files.changed", "project": project_id, "paths": paths})
+        await self.push_state()
+
     async def close_project(self) -> None:
+        if self.watcher:
+            await self.watcher.stop()
+            self.watcher = None
         if self.session:
             self.deny_all_permissions("Project closed.")
             await self.bridge.cancel_all("Project closed.")
@@ -284,37 +295,6 @@ class App:
         await self.bridge.release_all()
         self.deny_all_permissions("Turn ended.")
         await self.push_state()
-
-    async def classify_clone(self, root: Path) -> dict[str, Any]:
-        """One-shot read-only agent call deciding the type of a cloned repo."""
-
-        async def can_use(name: str, tinput: dict[str, Any], _ctx: Any):
-            path = tinput.get("file_path") or tinput.get("path") or str(root)
-            target = Path(path) if Path(path).is_absolute() else root / path
-            if name in ("Read", "Glob", "Grep") and is_within(target, root):
-                return PermissionResultAllow(updated_input=tinput)
-            return PermissionResultDeny(message="Only read-only access inside the repository is allowed.")
-
-        opts = ClaudeAgentOptions(
-            cwd=str(root), tools=["Read", "Glob", "Grep"], setting_sources=[],
-            system_prompt=prompts.task("classify_clone"), can_use_tool=can_use,
-            max_turns=20, env=claude_env(self.paths.claude_token_file), cli_path=cli_path(),
-        )
-        text = ""
-        client = self.client_factory(opts)
-        await client.connect()
-        try:
-            await client.query("Classify this repository now.")
-            async for msg in client.receive_response():
-                if isinstance(msg, AssistantMessage):
-                    for b in msg.content:
-                        if isinstance(b, TextBlock):
-                            text += b.text + "\n"
-                elif isinstance(msg, ResultMessage) and msg.result:
-                    text += msg.result
-        finally:
-            await client.disconnect()
-        return projects.parse_verdict(text)
 
     # ------------------------------------------------------------- dispatch
     async def handle(self, msg: dict[str, Any], conn: Connection | None = None) -> None:
@@ -338,6 +318,8 @@ class App:
             elif t == "device.update":
                 if msg.get("channel") in ("msc", "serial", None):
                     self.bridge.device.channel = msg.get("channel")
+                if msg.get("fs") in ("serial", "msc", "switch"):
+                    self.bridge.device.fs = msg.get("fs")
                 await self.push_state()
             elif t and t.startswith("project.") or t == "action":
                 await self.on_action(msg, conn)
@@ -390,11 +372,25 @@ class App:
         d = DeviceState(attached=True)
         d.usb = dict(msg.get("usb") or {})
         d.ports = [p for p in msg.get("ports", ["repl"]) if p in ("repl", "data")]
+        virtual = msg.get("virtual")
         self.bridge.device = d
+        if isinstance(virtual, dict) and virtual.get("uid"):
+            # a virtual board is never identified: its data is known since it was created (D52)
+            d.virtual = str(virtual.get("id") or virtual["uid"])
+            d.uid = str(virtual["uid"]).upper()
+            d.runtime = str(virtual.get("runtime") or "")
+            d.version = virtual.get("version")
+            mpy = virtual.get("mpy")
+            d.mpy_version = int(mpy) if isinstance(mpy, int) or (isinstance(mpy, str) and mpy.isdigit()) else None
+            await self.push_state()
+            self._identify_task = self._spawn(self.project_for_device())
+            return
         await self.push_state()
         self._identify_task = self._spawn(self.identify_and_bind())
 
     async def on_device_detached(self) -> None:
+        """The connect screen covers the app; the project, its session and a running
+        turn stay as they are until a board connects again (D51)."""
         if self._identify_task:
             self._identify_task.cancel()
             self._identify_task = None
@@ -404,7 +400,7 @@ class App:
         await self.push_state()
 
     async def identify_and_bind(self) -> None:
-        """Identification call, then the board -> project flow (spec「连接板子时」)."""
+        """Identification call (real boards only), then the board -> project flow."""
         d = self.bridge.device
         d.identifying, d.error = True, None
         await self.push_state()
@@ -426,14 +422,10 @@ class App:
         d.identifying = False
         d.uid, d.runtime, d.version, d.mpy_version = info["uid"], info["runtime"], info["version"], info["mpy_version"]
         await self.push_state()
-        await self.project_for_device(explicit=False)
+        await self.project_for_device()
 
-    async def project_for_device(self, explicit: bool) -> None:
-        """Find / bind the project for the identified board.
-
-        ``explicit``: the user just opened this project; then a project bound to
-        another board is kept open (with a notice) instead of being switched.
-        """
+    async def project_for_device(self) -> None:
+        """Spec「项目工作流 / 连接完成后」and「中途断开」."""
         d = self.bridge.device
         uid, runtime = d.uid, d.runtime
         if not uid:
@@ -443,40 +435,25 @@ class App:
             await self.push_state()
             return
         p = self.project
-        kind = self.device_kind()
-        owner = self.emulator_owner()
-        if p is not None and owner and owner != p.id:
-            # Another test project's emulator is not this project's board at all (D40): checked
-            # before the runtime, so opening a project of the other runtime does not close it
-            # because of a leftover emulator (the frontend disconnects that emulator).
-            await self.notice(f"emulator_other_project: {uid}", "warning")
-            return
-        if p is not None and (explicit or p.board_uid in (None, uid)) and p.type != runtime:
-            # runtime check, independent of which board the project is bound to
-            await self.runtime_mismatch(p, runtime)
-            return
         if p is not None and p.board_uid in (None, uid):
-            if p.board and p.board != kind:
-                # a test project only uses its emulator, a real project only real boards (D40)
-                await self.notice(f"board_kind_mismatch: {kind}", "warning")
+            # the same board again (resume), or the project being created binds this board
+            if p.type != runtime:
+                await self.runtime_mismatch(p, runtime)
                 return
-            changes: dict[str, Any] = {"board_uid": uid, "mpy_version": d.mpy_version}
-            if not p.board:  # the first connection fixes the board kind
-                projects.write_board(p.path, kind)
-                changes["board"] = kind
-            self.project = self.table.update(p.id, **changes)
+            self.project = self.table.update(p.id, board_uid=uid, mpy_version=d.mpy_version)
             await self.project_ready()
             return
-        if p is not None and explicit:
-            await self.notice(f"board_other_project: {uid}", "warning")
-            return
+        if p is not None:
+            # another board: the current project is closed, then start over
+            await self.on_interrupt()
+            await self.close_project()
         cands = self.table.by_uid(uid)
         if len(cands) == 1:
             c = cands[0]
             if c.type != runtime:
                 await self.runtime_mismatch(c, runtime)
                 return
-            await self.open_project(c.id, device_check=False)
+            await self.open_project(c.id)
             self.project = self.table.update(c.id, mpy_version=d.mpy_version)
             await self.project_ready()
             return
@@ -487,50 +464,20 @@ class App:
             "runtime": runtime,
             "candidates": [self._project_info(c) for c in cands] if cands else None,
         }
-        await self.send(self.select_required)
+        await self.resync()
 
-    def _baseline_file(self) -> Path | None:
-        return self.paths.home / "sync" / f"{self.project.id}.json" if self.project else None
+    def mirror(self) -> Mirror | None:
+        return Mirror(self.paths.mirrors_dir / self.project.id) if self.project else None
 
-    def get_baseline(self) -> dict[str, str] | None:
-        """The board's file hashes after the last pull/upload, if recorded for this board."""
-        f, uid = self._baseline_file(), self.bridge.device.uid
-        data = read_json(f, None) if f else None
-        if not data or not uid or data.get("uid") != uid:
-            return None
-        return dict(data.get("manifest") or {})
-
-    def get_baseline_texts(self) -> dict[str, str]:
-        f, uid = self._baseline_file(), self.bridge.device.uid
-        data = read_json(f, None) if f else None
-        if not data or not uid or data.get("uid") != uid:
-            return {}
-        return {k: v for k, v in (data.get("texts") or {}).items() if isinstance(v, str)}
-
-    def set_baseline(self, manifest: dict[str, str], texts: dict[str, str] | None = None) -> None:
-        f, uid = self._baseline_file(), self.bridge.device.uid
-        if f and uid:
-            write_json(f, {"uid": uid, "manifest": manifest, "texts": texts or {}}, mode=0o600)
-
-    def device_kind(self) -> str:
-        """Board kind of the connected device: the emulator or a real USB board."""
-        return "rp2040js" if (self.bridge.device.usb or {}).get("emulator") else "usb"
-
-    def emulator_owner(self) -> str | None:
-        """The test project whose virtual board is connected (None for real boards)."""
-        emu = (self.bridge.device.usb or {}).get("emulator")
-        return emu.get("project") if isinstance(emu, dict) else None
+    def board_info(self) -> Any:
+        m = self.mirror()
+        return libraries.board_from_boot_out(m.boot_out() if m else None)
 
     def board_error(self) -> str | None:
         """Reason why the connected board must not be written to for the open project."""
         d, p = self.bridge.device, self.project
         if p is None or not d.attached:
             return None
-        owner = self.emulator_owner()
-        if owner and owner != p.id:
-            return "emulator_other_project: the connected emulator is the virtual board of another test project."
-        if p.board and p.board != self.device_kind():
-            return f"board_kind_mismatch: the project uses {p.board}, the connected board is {self.device_kind()}."
         if not d.uid:
             return "The board has not been identified yet."
         if d.runtime != p.type:
@@ -555,7 +502,7 @@ class App:
         await self.resync()
 
     async def project_ready(self) -> None:
-        """Project determined: resume its session, then pull the board files."""
+        """Project and board determined: resume the session, read the board into the mirror."""
         await self.push_state()
         if self.session:
             try:
@@ -563,20 +510,27 @@ class App:
             except Exception as e:
                 await self.notice(f"Claude Code could not start: {e}", "error")
         try:
-            res = await mcp_tools.pull_from_device(self.tool_ctx)
+            res = await mcp_tools.refresh_mirror(self.tool_ctx)
         except HardwareError as e:
-            await self.notice(f"pull_failed: {e}", "error")
+            await self.notice(f"refresh_failed: {e}", "error")
             return
-        if res.get("declined"):
-            await self.notice("pull_declined", "info")
-        else:
-            await self.notice("pulled: " + json.dumps(res), "info")
+        await self.notice("mirror_refreshed: " + json.dumps({k: res.get(k) for k in ("files", "unsaved")}), "info")
 
     async def on_synced(self, direction: str, result: dict[str, Any]) -> None:
         summary = {k: len(v) for k, v in result.items() if isinstance(v, list)}
         self.bridge.device.last_sync = {"time": time.time(), "direction": direction, "summary": summary}
         if "channel" in result:
             self.bridge.device.channel = result["channel"]
+
+    async def refresh_auth(self) -> dict[str, Any]:
+        claude = await login.status(self.paths.claude_token_file)
+        gh: dict[str, Any] = {"installed": shutil.which("gh") is not None, "logged_in": False}
+        if gh["installed"]:
+            res = await run(["gh", "auth", "status"], timeout=20)
+            gh["logged_in"] = res.ok
+        self.auth_status = {"claude": claude, "github": gh}
+        self._auth_checked = True
+        return self.auth_status
 
     # --------------------------------------------------------------- actions
     async def reply_to(self, conn: Connection | None, msg: dict[str, Any]) -> None:
@@ -596,7 +550,7 @@ class App:
         try:
             result = await self.run_action(str(name), params)
             await self.reply_to(conn, {"type": "action.result", "id": rid, "ok": True, "result": result})
-        except (projects.ProjectError, files.PathError, ProcError, ValueError, HardwareError, libraries.LibraryError, sync.MirrorPathError) as e:
+        except (projects.ProjectError, files.PathError, ProcError, ValueError, HardwareError, libraries.LibraryError, sync.MirrorPathError, login.LoginError) as e:
             await self.reply_to(conn, {"type": "action.result", "id": rid, "ok": False, "error": str(e)})
         except Exception as e:
             log.exception("action %s failed", name)
@@ -608,33 +562,73 @@ class App:
         return self.project.path
 
     # actions on the open project's files, git or board: refused if the page meant another project
-    _PROJECT_SCOPED = ("file.", "git.", "lib.", "device.")
+    _PROJECT_SCOPED = ("file.", "git.", "lib.", "board.", "project.set_permission", "project.initial_sync")
 
     async def run_action(self, name: str, p: dict[str, Any]) -> Any:
         if name.startswith(self._PROJECT_SCOPED) and "project" in p:
             if p["project"] != (self.project.id if self.project else None):
                 raise projects.ProjectError("project_changed")
-        # --- onboarding (project.*) ---
+        # --- onboarding (project.*): a board is connected and identified (D51) ---
         if name == "project.create":
-            root = await projects.create(self.paths.projects_dir, p.get("name", ""), p.get("type", ""))
-            proj = self.table.add(root.name, root, p["type"])
-            out: dict[str, Any] = {"project": self._project_info(proj)}
+            runtime = self._board_runtime()
+            root = await projects.create(self.paths.projects_dir, p.get("name", ""), runtime)
+            proj = self.table.add(root.name, root, runtime)
+            self.table.update(proj.id, board_uid=self.bridge.device.uid, mpy_version=self.bridge.device.mpy_version, initial_sync_pending=True)
+            out: dict[str, Any] = {"project": self._project_info(self.table.get(proj.id))}
             if p.get("github"):
                 try:
                     out["github"] = await projects.create_github_remote(root, root.name, private=not p.get("public"))
                 except projects.ProjectError as e:
                     out["github_error"] = str(e)
             await self.open_project(proj.id)
+            await self.project_ready()
             return out
         if name == "project.clone":
+            runtime = self._board_runtime()
             taken = {x.name for x in self.table.all()}
-            root, pname, ptype = await projects.clone(self.paths.projects_dir, p.get("url", ""), taken, self.classify_clone)
+            root, pname, ptype = await projects.clone(self.paths.projects_dir, p.get("url", ""), taken, runtime)
             proj = self.table.add(pname, root, ptype)
+            self.table.update(proj.id, board_uid=self.bridge.device.uid, mpy_version=self.bridge.device.mpy_version, initial_sync_pending=True)
             await self.open_project(proj.id)
-            return {"project": self._project_info(proj)}
+            await self.project_ready()
+            return {"project": self._project_info(self.table.get(proj.id))}
         if name == "project.select":
-            proj = await self.open_project(str(p.get("id")))
-            return {"project": self._project_info(proj)}
+            # opened from the list while a board is connected: the project now belongs to it
+            proj = self.table.get(str(p.get("id")))
+            if proj is None:
+                raise projects.ProjectError("unknown_project")
+            runtime = self._board_runtime()
+            if proj.type != runtime:
+                raise projects.ProjectError(f"runtime_mismatch: the project is {proj.type}, the board runs {runtime}")
+            self.table.update(proj.id, board_uid=self.bridge.device.uid, mpy_version=self.bridge.device.mpy_version)
+            await self.open_project(proj.id)
+            await self.project_ready()
+            return {"project": self._project_info(self.table.get(proj.id))}
+        if name == "project.initial_sync":
+            assert_open = self._root()
+            proj = self.project
+            assert proj is not None and assert_open
+            if not proj.initial_sync_pending:
+                raise projects.ProjectError("initial_sync_done")
+            direction = p.get("direction")
+            if direction not in ("to_local", "to_board", "none"):
+                raise ValueError("invalid direction")
+            if direction == "to_local":
+                res = await mcp_tools.discard_changes(self.tool_ctx)
+            elif direction == "to_board":
+                res = await mcp_tools.save_to_device(self.tool_ctx)
+            else:
+                res = {}
+            self.project = self.table.update(proj.id, initial_sync_pending=False)
+            await self.push_state()
+            return res
+        if name == "project.set_permission":
+            level = p.get("level")
+            if level not in permissions.LEVELS:
+                raise ValueError("invalid permission level")
+            self.project = self.table.update(self._open_project().id, permission_level=level)
+            await self.push_state()
+            return {}
         if name == "project.delete":
             if p.get("confirm") is not True:
                 raise ValueError("confirmation required")
@@ -643,75 +637,109 @@ class App:
                 raise projects.ProjectError("unknown_project")
             if self.project and self.project.id == proj.id:
                 await self.close_project()
-                self.prefs["last_project"] = None
-                self.save_prefs()
             projects.delete_dir(self.paths.projects_dir, proj.path)
+            Mirror(self.paths.mirrors_dir / proj.id).clear()
             self.table.remove(proj.id)
             await self.resync()
             return {}
-        if name == "project.close":
-            await self.close_project()
-            self.prefs["last_project"] = None
-            self.save_prefs()
-            await self.resync()
-            return {}
-        # --- files ---
+        # --- files (local git, seamless with the UI) ---
         if name == "file.read":
             return files.read(self._root(), str(p.get("path", "")))
         if name == "file.write":
             files.write(self._root(), str(p.get("path", "")), str(p.get("text", "")))
-            await self.push_state()
+            await self._after_file_change()
             return {}
-        # --- git ---
+        if name == "file.create":
+            files.create(self._root(), str(p.get("path", "")), bool(p.get("dir")))
+            await self._after_file_change()
+            return {}
+        if name == "file.delete":
+            files.delete(self._root(), str(p.get("path", "")))
+            await self._after_file_change()
+            return {}
+        if name == "file.rename":
+            files.rename(self._root(), str(p.get("from", "")), str(p.get("to", "")))
+            await self._after_file_change()
+            return {}
+        # --- board: save / discard per file, refresh, diff (D49) ---
+        if name == "board.save":
+            return await mcp_tools.save_to_device(self.tool_ctx, self._paths_param(p))
+        if name == "board.discard":
+            return await mcp_tools.discard_changes(self.tool_ctx, self._paths_param(p))
+        if name == "board.refresh":
+            return await mcp_tools.refresh_mirror(self.tool_ctx)
+        if name == "board.diff":
+            return mcp_tools.device_diff(self.tool_ctx, str(p.get("path") or "") or None)
+        # --- git: pull, commit+push, publish ---
         if name == "git.diff":
             return {"diff": await gitops.diff(self._root(), p.get("path"))}
-        if name == "git.commit":
-            h = await gitops.commit(self._root(), str(p.get("message", "")))
-            await self.push_state()
-            return {"hash": h}
-        if name == "git.reset_file":
-            await gitops.reset_file(self._root(), str(p.get("path")))
-            await self.push_state()
-            return {}
-        if name == "git.reset_all":
-            if p.get("confirm") is not True:
-                raise ValueError("confirmation required")
-            await gitops.reset_all(self._root())
-            await self.push_state()
-            return {}
-        if name == "git.push":
-            out = await gitops.push(self._root())
+        if name == "git.pull":
+            out = await gitops.pull(self._root())
             await self.push_state()
             return {"output": out}
-        if name == "git.create_remote":
-            assert self.project
-            out = await projects.create_github_remote(self._root(), self.project.name, private=not p.get("public"))
+        if name == "git.commit_push":
+            res = await gitops.commit_push(self._root(), str(p.get("message") or ""), self._generate_message)
             await self.push_state()
-            return {"output": out}
-        # --- device (phase 2 frontends) ---
-        if name == "device.pull":
-            res = await mcp_tools.pull_from_device(self.tool_ctx)
             return res
-        if name == "device.push":
-            return await mcp_tools.push_to_device(self.tool_ctx)
-        # --- libraries (mirror only) ---
+        if name == "git.publish":
+            proj = self._open_project()
+            if await gitops.remotes(proj.path):
+                raise projects.ProjectError("already_published")
+            out = await projects.create_github_remote(proj.path, proj.name, private=not p.get("public"))
+            await self.push_state()
+            return {"output": out}
+        # --- libraries (local git src/lib) ---
         if name.startswith("lib."):
             src = sync.mirror_src(self._root())
             ptype = self.project.type if self.project else ""
+            board = self.board_info()
             if name == "lib.list":
-                return {"libraries": await libraries.list_installed(ptype, src)}
+                return {"libraries": await libraries.list_installed(ptype, src, board=board)}
             if name == "lib.search":
-                return {"results": await libraries.search(ptype, src, str(p.get("query", "")))}
+                return {"results": await libraries.search(ptype, src, str(p.get("query", "")), board=board)}
             if name == "lib.install":
-                out = await libraries.install(ptype, src, list(p.get("names") or []), self.project.mpy_version if self.project else None)
+                out = await libraries.install(ptype, src, list(p.get("names") or []), self.project.mpy_version if self.project else None, board=board)
             elif name == "lib.update":
-                out = await libraries.update(ptype, src)
+                out = await libraries.update(ptype, src, board=board)
             elif name == "lib.uninstall":
-                out = await libraries.uninstall(ptype, src, list(p.get("names") or []))
+                out = await libraries.uninstall(ptype, src, list(p.get("names") or []), board=board)
             else:
                 raise ValueError(f"unknown action: {name}")
             await self.push_state()
             return {"output": out}
+        # --- login (Claude, required at the first start) ---
+        if name == "login.start":
+            if self.setup_token:
+                self.setup_token.close()
+            self.setup_token = login.SetupToken(self.paths.claude_token_file)
+            try:
+                url = await self.setup_token.start()
+            except login.LoginError:
+                self.setup_token.close()
+                self.setup_token = None
+                raise
+            return {"url": url}
+        if name == "login.code":
+            if not self.setup_token:
+                raise login.LoginError("not_started")
+            try:
+                await self.setup_token.submit(str(p.get("code", "")))
+            finally:
+                self.setup_token.close()
+                self.setup_token = None
+            await self.refresh_auth()
+            await self.push_state()
+            return self.auth_status
+        if name == "login.token":
+            login.save_token(self.paths.claude_token_file, str(p.get("token", "")))
+            await self.refresh_auth()
+            await self.push_state()
+            return self.auth_status
+        if name == "login.cancel":
+            if self.setup_token:
+                self.setup_token.close()
+                self.setup_token = None
+            return {}
         # --- settings ---
         if name == "prefs.set":
             for k in ("language",):
@@ -724,7 +752,7 @@ class App:
             self.token = pairing.reset_token(self.paths.token_file)
             return {"token": self.token}
         if name == "auth.status":
-            self.auth_status = await self.check_auth()
+            await self.refresh_auth()
             await self.push_state()
             return self.auth_status
         if name == "state.refresh":
@@ -732,13 +760,34 @@ class App:
             return {}
         raise ValueError(f"unknown action: {name}")
 
-    async def check_auth(self) -> dict[str, Any]:
-        claude = {"cli": cli_path(), "token_file": self.paths.claude_token_file.exists()}
-        gh: dict[str, Any] = {"installed": shutil.which("gh") is not None, "logged_in": False}
-        if gh["installed"]:
-            res = await run(["gh", "auth", "status"], timeout=20)
-            gh["logged_in"] = res.ok
-        return {"claude": claude, "github": gh}
+    def _open_project(self) -> Project:
+        if self.project is None:
+            raise projects.ProjectError("no_project")
+        return self.project
+
+    def _board_runtime(self) -> str:
+        d = self.bridge.device
+        if not d.attached or not d.uid or d.runtime not in PROJECT_TYPES:
+            raise projects.ProjectError("no_board: connect and identify a board first")
+        return d.runtime
+
+    @staticmethod
+    def _paths_param(p: dict[str, Any]) -> list[str] | None:
+        paths = p.get("paths")
+        if paths is None:
+            return None
+        if not isinstance(paths, list) or not all(isinstance(x, str) for x in paths):
+            raise ValueError("paths must be a list of src-relative paths")
+        return paths
+
+    async def _after_file_change(self) -> None:
+        if self.watcher:
+            await self.watcher.poll()  # the page learns about its own write at once
+        else:
+            await self.push_state()
+
+    async def _generate_message(self, stat: str, diff: str) -> str:
+        return await commitmsg.generate(stat, diff, self.paths.home / "commitmsg", self.paths.claude_token_file, self.client_factory)
 
 
 def dumps(msg: dict[str, Any]) -> str:

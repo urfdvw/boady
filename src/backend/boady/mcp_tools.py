@@ -1,7 +1,8 @@
 """The ``boady`` in-process MCP server: abstract file and serial tools.
 
 Project type and transport differences are handled entirely by the frontend;
-these tools do not distinguish them. JSON shapes: Specs/additional_specs.md (D7).
+these tools do not distinguish them. File workflow (D49): the mirror is the board's
+trusted copy; save = local src/ -> board (per file), discard = mirror -> local src/.
 """
 
 from __future__ import annotations
@@ -15,10 +16,9 @@ from typing import Any, Awaitable, Callable
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
-from . import gitops, libraries, sync
+from . import libraries, sync
 from .hardware import HardwareBridge, HardwareError
-
-USER_DECLINED = "User declined."
+from .mirror import Mirror, ignored
 
 _CTRL = re.compile(r"\\x0([1-4])")
 
@@ -61,22 +61,19 @@ def _wait_arg(w: Any) -> str | list[str] | None:
 class ToolContext:
     bridge: HardwareBridge
     project_dir: Callable[[], Path | None]
-    # ask the user a yes/no question in the chat; returns True if allowed
-    confirm: Callable[[str, dict[str, Any]], Awaitable[bool]]
     on_mirror_changed: Callable[[], Awaitable[None]]
     on_synced: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None
     # (project type, .mpy version) of the open project, or None
     project_info: Callable[[], tuple[str, int | None] | None] = lambda: None
     # why the connected board must not be used with the open project, or None
     board_error: Callable[[], str | None] = lambda: None
-    # the board's file hashes right after the last pull / upload (baseline), or None
-    get_baseline: Callable[[], dict[str, str] | None] = lambda: None
-    # (manifest, texts): texts = the UTF-8 text of small text files at that moment (review 11)
-    set_baseline: Callable[[dict[str, str], dict[str, str]], None] = lambda m, t: None
-    get_baseline_texts: Callable[[], dict[str, str]] = lambda: {}
+    # the open project's mirror (the board's trusted copy), or None
+    mirror: Callable[[], Mirror | None] = lambda: None
     # identity of (open project, connected board): an operation started for one never
     # continues for another (review 14)
     binding: Callable[[], Any] = lambda: None
+    # (CircuitPython version, board id) from the mirror's boot_out.txt, for circup
+    board_info: Callable[[], Any] = lambda: None
 
 
 def _ok(data: Any) -> dict[str, Any]:
@@ -105,113 +102,6 @@ WRITE_SCHEMA = {
     "properties": {"data": {"type": "string", "description": "Text to write. \\x01-\\x04 mean Ctrl-A..Ctrl-D. End a line with a real carriage return (Enter); a trailing backslash-r is also accepted as Enter."}},
     "required": ["data"],
 }
-
-
-async def _dirty_src(root: Path) -> list[str]:
-    return [f["path"] for f in await gitops.status(root) if f["path"].startswith("src/")]
-
-
-async def _ignored_src(root: Path) -> list[str]:
-    """src-relative mirror files git ignores but the sync does not: git never shows them
-    as changes and cannot bring them back (review 16)."""
-    return [p[len("src/"):] for p in await gitops.ignored(root) if p.startswith("src/") and not sync.excluded(p[len("src/"):])]
-
-
-async def pull_from_device(ctx: ToolContext, ask: bool = True, paths: list[str] | None = None) -> dict[str, Any]:
-    """Shared by the tool and the user's pull button. Raises HardwareError.
-
-    ``paths`` (src-relative): only make these mirror files equal to the board's
-    (written, or deleted if the board has no such file); all others stay as they
-    are. Used to keep selected board changes without overwriting local edits.
-
-    Uncommitted changes in src/ are only overwritten with the user's consent.
-    The transfer can take minutes, so the mirror is fingerprinted before it and
-    compared again right before writing; anything changed meanwhile is asked
-    about again. The final compare and the write run without awaiting in
-    between, so nothing in this process can interleave.
-    """
-    root = ctx.project_dir()
-    if root is None:
-        raise HardwareError("No project is open.")
-    if not ctx.bridge.connected:
-        raise HardwareError("Device not connected.")
-    _check_board(ctx)
-    src = _src(root)
-    # fingerprint first: everything changed after this moment is asked about again,
-    # including edits made while the first approval card is waiting
-    scope = None
-    if paths is not None:
-        bad = [p for p in paths if sync.canonical_rel(p) is None]
-        if bad or not paths:
-            raise HardwareError(f"paths must be plain src-relative paths like 'lib/x.py' (got {bad[0]!r})" if bad else "paths is empty")
-        # one path, one file: on case-insensitive file systems CODE.PY reaches code.py,
-        # which the local-edit check (exact names) would not see
-        aliases = [(p, sync.case_alias(src, p)) for p in paths]
-        aliases = [(p, a) for p, a in aliases if a]
-        if aliases:
-            raise HardwareError(f"{aliases[0][0]!r} names the existing file {aliases[0][1]!r} with a different spelling; use the exact name")
-        scope = set(paths)
-    if scope is not None and any(sync.excluded(p) for p in scope):
-        raise HardwareError("These files are never synced: " + ", ".join(sorted(p for p in scope if sync.excluded(p))))
-
-    def in_scope(m: dict[str, str]) -> dict[str, str]:
-        return m if scope is None else {k: v for k, v in m.items() if k in scope}
-
-    still = _bound(ctx)
-    before = in_scope(sync.manifest(src))
-    dirty = [f for f in await _dirty_src(root) if scope is None or f[len("src/"):] in scope]
-    ignored = [p for p in await _ignored_src(root) if scope is None or p in scope]
-    still()
-    if dirty and ask and not await ctx.confirm("pull_overwrites", {"files": dirty}):
-        return {"declined": True}
-    still()
-    res = await ctx.bridge.request("fs.read_all", {}, timeout=300)
-    # ignored files are asked about once the board is known, and only those the pull
-    # would overwrite or delete (an identical copy on the board changes nothing)
-    on_board = sync.manifest_of((res or {}).get("files", {}))
-    at_risk = sorted("src/" + p for p in ignored if before.get(p) != on_board.get(p))
-    still()
-    if at_risk and ask and not await ctx.confirm("pull_overwrites", {"files": at_risk}):
-        return {"declined": True}
-    while True:
-        still()  # also right before the write below: no wait in between
-        now = in_scope(sync.manifest(src))
-        changed = sorted("src/" + p for p in set(before) | set(now) if before.get(p) != now.get(p))
-        if not changed:
-            break
-        if not await ctx.confirm("pull_overwrites", {"files": changed}):
-            return {"declined": True}
-        before = now  # re-check: more edits may have arrived while asking
-    board_files = (res or {}).get("files", {})
-    try:
-        changes = sync.apply_from_device(src, board_files) if scope is None else sync.apply_paths(src, board_files, sorted(scope))
-    except ValueError as e:
-        raise HardwareError(str(e)) from e
-    board_manifest = sync.manifest_of(board_files)
-    board_texts = sync.texts_of({k.strip("/"): base64.b64decode(v) for k, v in board_files.items() if k.strip("/") in board_manifest})
-    if scope is None:
-        ctx.set_baseline(board_manifest, board_texts)
-    else:
-        # Reading a file is not handling its change: only the taken files move
-        # to the board's state; every other board change stays visible to the
-        # next compare_with_device. Without a baseline, only the taken files
-        # are known, so all others will be reported (safe side).
-        base = dict(ctx.get_baseline() or {})
-        texts = dict(ctx.get_baseline_texts())
-        for rel in scope:
-            texts.pop(rel, None)
-            if rel in board_manifest:
-                base[rel] = board_manifest[rel]
-                if rel in board_texts:
-                    texts[rel] = board_texts[rel]
-            else:
-                base.pop(rel, None)
-        ctx.set_baseline(base, texts)
-    changes = {**changes, **_read_channel(res)}
-    if ctx.on_synced:
-        await ctx.on_synced("pull", changes)
-    await ctx.on_mirror_changed()
-    return changes
 
 
 def _read_channel(res: Any) -> dict[str, Any]:
@@ -246,96 +136,138 @@ def _check_board(ctx: ToolContext) -> None:
         raise HardwareError(err)
 
 
-async def push_to_device(ctx: ToolContext) -> dict[str, Any]:
-    root = ctx.project_dir()
-    if root is None:
+def _open(ctx: ToolContext) -> tuple[Path, Mirror]:
+    root, m = ctx.project_dir(), ctx.mirror()
+    if root is None or m is None:
         raise HardwareError("No project is open.")
+    return root, m
+
+
+def _scope(paths: list[str] | None, default: list[str]) -> list[str]:
+    if paths is None:
+        return default
+    bad = [p for p in paths if sync.canonical_rel(p) is None]
+    if bad:
+        raise HardwareError(f"paths must be plain src-relative paths like 'lib/x.py' (got {bad[0]!r})")
+    skipped = [p for p in paths if ignored(p)]
+    if skipped:
+        raise HardwareError("These files are never saved or discarded: " + ", ".join(sorted(skipped)))
+    return sorted(set(paths))
+
+
+def _ready_mirror(ctx: ToolContext, m: Mirror) -> None:
+    meta = m.meta()
+    if not meta.get("complete") or meta.get("board_uid") != ctx.bridge.device.uid:
+        raise HardwareError("refresh_needed: the mirror does not describe the connected board yet; call refresh_from_device first")
+
+
+async def refresh_mirror(ctx: ToolContext) -> dict[str, Any]:
+    """Read every board file into the mirror (the local src/ is not touched)."""
+    root, m = _open(ctx)
     if not ctx.bridge.connected:
         raise HardwareError("Device not connected.")
     _check_board(ctx)
     src = _src(root)
-    # One snapshot for the plan, the transferred bytes and the baseline: edits
-    # made while the upload runs are not part of it (they go with the next one).
     still = _bound(ctx)
-    snap = sync.snapshot(src)
-    snap_manifest = {rel: sync.sha256(data) for rel, data in snap.items()}
-    plan = await ctx.bridge.request("fs.plan", {"manifest": snap_manifest}, timeout=300) or {}
+    known = m.files() if m.meta().get("board_uid") == ctx.bridge.device.uid else {}
+    res = await ctx.bridge.request("fs.read_all", {"known": known}, timeout=300) or {}
     still()
-    need = [p for p in plan.get("need", []) if p in snap]
-    delete = [p for p in plan.get("delete", []) if not sync.excluded(p)]
-    files = {rel: base64.b64encode(snap[rel]).decode() for rel in need}
-    # The REPL position before the transfer: everything after it is the sync markers and
-    # what the board prints after it (the reload the frontend triggers), never older output.
+    board: dict[str, bytes] = {}
+    for rel, b64 in (res.get("files") or {}).items():
+        rel = rel.strip("/")
+        if rel and not sync.excluded(rel):
+            board[rel] = base64.b64decode(b64)
+    for rel in res.get("same") or []:
+        if isinstance(rel, str) and rel in known and rel not in board and not sync.excluded(rel):
+            data = m.read(rel)
+            if data is not None:
+                board[rel] = data
+    m.replace_all(board, ctx.bridge.device.uid)
+    status = m.status(src)
+    out: dict[str, Any] = {
+        "files": len(board),
+        "unsaved": len(status),
+        "local_only": [e["path"] for e in status if e["status"] == "local_only"],
+        "board_only": [e["path"] for e in status if e["status"] == "board_only"],
+        "modified": [e["path"] for e in status if e["status"] == "modified"],
+        **_read_channel(res),
+    }
+    if ctx.on_synced:
+        await ctx.on_synced("refresh", {k: out[k] for k in ("local_only", "board_only", "modified")})
+    await ctx.on_mirror_changed()
+    return out
+
+
+async def save_to_device(ctx: ToolContext, paths: list[str] | None = None) -> dict[str, Any]:
+    """Save: make the board equal to local src/ for ``paths`` (default: every unsaved
+    file). Files local has are written, files only the board has are deleted
+    (``boot_out.txt`` never). The plan comes from the mirror; the board is not read."""
+    root, m = _open(ctx)
+    if not ctx.bridge.connected:
+        raise HardwareError("Device not connected.")
+    _check_board(ctx)
+    _ready_mirror(ctx, m)
+    src = _src(root)
+    still = _bound(ctx)
+    snap = {rel: data for rel, data in sync.snapshot(src).items() if not ignored(rel)}
+    board = {rel: h for rel, h in m.files().items() if not ignored(rel)}
+    unsaved = m.unsaved(src)
+    scope = _scope(paths, unsaved)
+    need = [p for p in scope if p in snap and sync.sha256(snap[p]) != board.get(p)]
+    delete = [p for p in scope if p not in snap and p in board]
     since = ctx.bridge.buffers["repl"].end
+    if not need and not delete:
+        return {"written": [], "deleted": [], "since": since, "unsaved": len(unsaved)}
+    files = {rel: base64.b64encode(snap[rel]).decode() for rel in need}
     res = await ctx.bridge.request("fs.apply", {"files": files, "delete": delete}, timeout=600) or {}
-    still()  # the baseline belongs to the board the files went to
-    out = {"written": res.get("written", need), "deleted": res.get("deleted", delete), "since": since}
+    still()  # the mirror belongs to the board the files went to
+    written = [p for p in res.get("written", need) if p in snap]
+    deleted = [p for p in res.get("deleted", delete) if p in board]
+    m.apply_written({p: snap[p] for p in written}, deleted, ctx.bridge.device.uid)
+    out: dict[str, Any] = {"written": written, "deleted": deleted, "since": since}
     for k in ("channel", "restarted", "note"):
         if k in res:
             out[k] = res[k]
-    ctx.set_baseline(snap_manifest, sync.texts_of(snap))  # the board now equals the snapshot that was sent
+    out["unsaved"] = len(m.unsaved(src))
     if ctx.on_synced:
-        await ctx.on_synced("push", out)
+        await ctx.on_synced("save", out)
+    await ctx.on_mirror_changed()
     return out
 
 
-async def compare_with_device(ctx: ToolContext) -> dict[str, Any]:
-    """Read the board into a buffer (the mirror is not touched) and compare.
-
-    ``changed_on_board``: files that differ from the baseline (the board right
-    after the last pull or upload) — changes made on the board itself, e.g. by
-    the REPL or a running program. ``board_only`` / ``mirror_only`` / ``differs``:
-    the board against the mirror (includes the mirror's own new edits).
-    ``diffs``: short mirror->board diffs of those files (``+`` = the board's
-    lines). ``edited_in_mirror``: files of ``changed_on_board`` that were also
-    edited in the mirror since the baseline; their diff mixes both changes.
-    """
-    root = ctx.project_dir()
-    if root is None:
-        raise HardwareError("No project is open.")
-    if not ctx.bridge.connected:
-        raise HardwareError("Device not connected.")
-    _check_board(ctx)
+def device_diff(ctx: ToolContext, path: str | None = None) -> dict[str, Any]:
+    """Unsaved files, or one file's diff (mirror = board as ``a/``, local as ``b/``)."""
+    root, m = _open(ctx)
     src = _src(root)
-    # one snapshot for the hashes and the diffs: a file saved while the board is read
-    # must not appear in the diffs while edited_in_mirror says it was not edited
-    local = sync.snapshot(src)
-    mirror = {rel: sync.sha256(data) for rel, data in local.items()}
-    baseline = ctx.get_baseline()
-    # Files whose board hash equals a known one are not transferred (``same``). Every file
-    # that needs a diff differs from what is sent here: the baseline when there is one
-    # (diffs of changed_on_board), else the mirror (diffs of board_only / differs).
-    known = baseline if baseline is not None else mirror
-    still = _bound(ctx)
-    res = await ctx.bridge.request("fs.read_all", {"known": known}, timeout=300) or {}
-    still()
-    board_files = {k.strip("/"): v for k, v in res.get("files", {}).items() if k.strip("/") and not sync.excluded(k)}
-    board = sync.manifest_of(board_files)
-    for p in res.get("same") or []:
-        if isinstance(p, str) and p in known and p not in board and not sync.excluded(p):
-            board[p] = known[p]
-    out: dict[str, Any] = {
-        "changed_on_board": None if baseline is None else sorted(
-            p for p in set(board) | set(baseline) if board.get(p) != baseline.get(p)
-        ),
-        "board_only": sorted(set(board) - set(mirror)),
-        "mirror_only": sorted(set(mirror) - set(board)),
-        "differs": sorted(p for p in set(board) & set(mirror) if board[p] != mirror[p]),
-    }
-    if baseline is not None:
-        out["edited_in_mirror"] = sorted(p for p in out["changed_on_board"] if mirror.get(p) != baseline.get(p))
-    interesting = out["changed_on_board"] if baseline is not None else out["board_only"] + out["differs"]
-    out["diffs"] = sync.text_diffs(local, board_files, interesting)
-    if baseline is not None:
-        # who changed what (review 11): baseline -> board and baseline -> mirror, separately
-        texts = ctx.get_baseline_texts()
-        board_now = {rel: base64.b64decode(b) for rel, b in board_files.items()}
-        out["board_changes"] = sync.change_diffs(texts, baseline, board_now, out["changed_on_board"], "baseline", "board")
-        out["your_changes"] = sync.change_diffs(texts, baseline, local, out["edited_in_mirror"], "baseline", "mirror")
-    out.update(_read_channel(res))
-    if baseline is None:
-        out["note"] = "No baseline yet (no pull or upload since boady started tracking this board): changed_on_board is unknown."
+    meta = m.meta()
+    out: dict[str, Any] = {"mirror_time": meta.get("time"), "mirror_board": meta.get("board_uid")}
+    if not meta.get("complete"):
+        out["note"] = "The board has not been read yet: refresh_from_device."
+    if path is None:
+        out["unsaved"] = m.status(src)
+    else:
+        if sync.canonical_rel(path) is None:
+            raise HardwareError(f"not a plain src-relative path: {path!r}")
+        out["path"] = path
+        out["diff"] = m.diff(src, path)
     return out
+
+
+async def discard_changes(ctx: ToolContext, paths: list[str] | None = None) -> dict[str, Any]:
+    """Discard: the mirror overwrites local src/ for ``paths`` (default: every unsaved file)."""
+    root, m = _open(ctx)
+    if not m.meta().get("complete"):
+        raise HardwareError("refresh_needed: the board has not been read yet")
+    src = _src(root)
+    scope = _scope(paths, m.unsaved(src))
+    if not scope:
+        return {"added": [], "modified": [], "deleted": []}
+    try:
+        res = m.discard(src, scope)
+    except ValueError as e:
+        raise HardwareError(str(e)) from e
+    await ctx.on_mirror_changed()
+    return res
 
 
 def build_server(ctx: ToolContext, only: set[str] | None = None, check_board: bool = True):
@@ -381,39 +313,63 @@ def build_server(ctx: ToolContext, only: set[str] | None = None, check_board: bo
     async def write_data(args):
         return await _write("data", args)
 
-    @tool(
-        "sync_from_device",
-        "Pull board files into the mirror src/ (left uncommitted in git). Without `paths` the whole mirror becomes "
-        "equal to the board; with `paths` (src-relative, e.g. ['data.txt']) only those files are taken from the board "
-        "and all other mirror files are left as they are.",
-        {"type": "object", "properties": {"paths": {"type": "array", "items": {"type": "string"}}}},
-    )
-    async def sync_from_device(args):
-        paths = args.get("paths")
-        try:
-            res = await pull_from_device(ctx, paths=list(paths) if isinstance(paths, list) else None)
-        except HardwareError as e:
-            return _err(str(e))
-        if res.get("declined"):
-            return _err(USER_DECLINED)
-        return _ok(res)
+    PATHS = {"type": "array", "items": {"type": "string"}, "description": "src-relative paths, e.g. ['code.py', 'lib/x.py']; omit for every unsaved file"}
 
     @tool(
         "sync_to_device",
-        "Sync the mirror src/ to the board (writes changed files, deletes extra ones). The result's `since` is the "
-        "REPL cursor before the sync: read the board's output after it with read_repl(since=...).",
-        {"type": "object", "properties": {}},
+        "Save: write local src/ to the board for the given files (default: every unsaved file). Files only on the board "
+        "are deleted from it. The result's `since` is the REPL cursor before the save: read the board's output after it "
+        "with read_repl(since=...). Call device_diff first.",
+        {"type": "object", "properties": {"paths": PATHS}},
     )
     async def sync_to_device(args):
+        paths = args.get("paths")
         try:
-            return _ok(await push_to_device(ctx))
+            return _ok(await save_to_device(ctx, list(paths) if isinstance(paths, list) else None))
+        except HardwareError as e:
+            return _err(str(e))
+
+    @tool(
+        "refresh_from_device",
+        "Read every board file into the mirror (boady's copy of the board). Local src/ is not touched. Use it when "
+        "a program on the board may have written files. Over serial this stops the running program.",
+        {"type": "object", "properties": {}},
+    )
+    async def refresh_from_device(args):
+        try:
+            return _ok(await refresh_mirror(ctx))
+        except HardwareError as e:
+            return _err(str(e))
+
+    @tool(
+        "device_diff",
+        "Unsaved files (local src/ differs from the board's copy): local_only, board_only, modified. With `path`, "
+        "that file's unified diff (a/ = board, b/ = local). Does not read the board.",
+        {"type": "object", "properties": {"path": {"type": "string"}}},
+    )
+    async def device_diff_tool(args):
+        try:
+            return _ok(device_diff(ctx, args.get("path") or None))
+        except HardwareError as e:
+            return _err(str(e))
+
+    @tool(
+        "discard_changes",
+        "Discard: make the given local src/ files equal to the board's copy (written, or deleted when the board has "
+        "no such file). Default: every unsaved file. Use it to keep the board's version of a file.",
+        {"type": "object", "properties": {"paths": PATHS}},
+    )
+    async def discard_tool(args):
+        paths = args.get("paths")
+        try:
+            return _ok(await discard_changes(ctx, list(paths) if isinstance(paths, list) else None))
         except HardwareError as e:
             return _err(str(e))
 
     @tool(
         "install_library",
-        "Install libraries into the mirror src/lib (CircuitPython: circup bundle names; MicroPython: "
-        "mip package names, github:org/repo[/path], or URLs, optionally name@version). Reaches the board with the next sync.",
+        "Install libraries into local src/lib (CircuitPython: circup bundle names; MicroPython: "
+        "mip package names, github:org/repo[/path], or URLs, optionally name@version). Reaches the board with the next save.",
         {"type": "object", "properties": {"names": {"type": "array", "items": {"type": "string"}}}, "required": ["names"]},
     )
     async def install_library(args):
@@ -421,35 +377,23 @@ def build_server(ctx: ToolContext, only: set[str] | None = None, check_board: bo
         if info is None or root is None:
             return _err("No project is open.")
         try:
-            out = await libraries.install(info[0], sync.mirror_src(root), list(args.get("names") or []), info[1])
+            out = await libraries.install(info[0], sync.mirror_src(root), list(args.get("names") or []), info[1], board=ctx.board_info())
         except (libraries.LibraryError, sync.MirrorPathError) as e:
             return _err(str(e))
         await ctx.on_mirror_changed()
         return _ok({"output": out[-4000:]})
 
-    @tool("list_libraries", "List libraries installed in the mirror src/lib.", {"type": "object", "properties": {}})
+    @tool("list_libraries", "List libraries installed in local src/lib.", {"type": "object", "properties": {}})
     async def list_libraries(args):
         info, root = ctx.project_info(), ctx.project_dir()
         if info is None or root is None:
             return _err("No project is open.")
         try:
-            return _ok(await libraries.list_installed(info[0], sync.mirror_src(root)))
+            return _ok(await libraries.list_installed(info[0], sync.mirror_src(root), board=ctx.board_info()))
         except (libraries.LibraryError, sync.MirrorPathError) as e:
             return _err(str(e))
 
-    @tool(
-        "compare_with_device",
-        "Read the board into a buffer and compare it with the mirror and with the board's state after the last "
-        "pull/upload. Never changes the mirror. Call before every sync_to_device.",
-        {"type": "object", "properties": {}},
-    )
-    async def compare_tool(args):
-        try:
-            return _ok(await compare_with_device(ctx))
-        except HardwareError as e:
-            return _err(str(e))
-
-    tools = [read_repl, write_repl, read_data, write_data, sync_from_device, compare_tool, sync_to_device, install_library, list_libraries]
+    tools = [read_repl, write_repl, read_data, write_data, sync_to_device, refresh_from_device, device_diff_tool, discard_tool, install_library, list_libraries]
     if only is not None:
         tools = [t for t in tools if t.name in only]
     return create_sdk_mcp_server("boady", "1.0.0", tools), [t.name for t in tools]

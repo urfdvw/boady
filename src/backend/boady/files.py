@@ -84,3 +84,39 @@ def write(root: Path, rel: str, text: str) -> None:
         raise PathError(f"not a file path: {rel}")
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(text, encoding="utf-8")
+
+
+def create(root: Path, rel: str, is_dir: bool = False) -> None:
+    """A new empty file (or directory); refuses an existing entry."""
+    p = resolve(root, rel)
+    if p == root.resolve() or p.exists() or p.is_symlink():
+        raise PathError(f"exists: {rel}")
+    if is_dir:
+        p.mkdir(parents=True)
+    else:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"")
+
+
+def delete(root: Path, rel: str) -> None:
+    """Delete a file, a link (not its target) or a directory with its contents."""
+    import shutil
+
+    e = entry(root, rel)
+    if e.is_symlink() or e.is_file():
+        e.unlink()
+    elif e.is_dir():
+        shutil.rmtree(e)
+    else:
+        raise PathError(f"not found: {rel}")
+
+
+def rename(root: Path, old: str, new: str) -> None:
+    src = entry(root, old)
+    if not (src.is_symlink() or src.exists()):
+        raise PathError(f"not found: {old}")
+    dst = resolve(root, new)
+    if dst.exists() or dst.is_symlink():
+        raise PathError(f"exists: {new}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    src.rename(dst)

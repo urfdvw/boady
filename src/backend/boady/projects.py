@@ -1,4 +1,4 @@
-"""Project lifecycle: create (skeleton), clone (with type check), delete."""
+"""Project lifecycle: create (skeleton, type from the connected board), clone (boady projects only), delete."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import logging
 import re
 import shutil
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from . import gitops, prompts
 from .config import PROJECT_TYPES, SKELETON_DIR
@@ -71,28 +71,6 @@ def write_type(root: Path, project_type: str) -> None:
     _writable(root, "boady.json").write_text(json.dumps({"type": project_type}, indent=2) + "\n", encoding="utf-8")
 
 
-# Board kind, fixed by the first connection (D40):
-#   "usb"      — a real board over USB
-#   "rp2040js" — the emulator: Wokwi's rp2040js emulating a Raspberry Pi Pico (a test project)
-BOARD_KINDS = ("usb", "rp2040js")
-
-
-def read_board(root: Path) -> str | None:
-    data = _read_json(root)
-    b = data.get("board") if isinstance(data, dict) else None
-    return b if b in BOARD_KINDS else None
-
-
-def write_board(root: Path, kind: str) -> None:
-    """Add ``board`` to boady.json, keeping its other keys (left uncommitted: git is manual)."""
-    if kind not in BOARD_KINDS:
-        raise ValueError(f"unknown board kind: {kind}")
-    f = _writable(root, "boady.json")
-    data = json.loads(f.read_text(encoding="utf-8"))
-    data["board"] = kind
-    f.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-
-
 def _render(text: str, name: str, project_type: str) -> str:
     return text.replace("{{name}}", name).replace("{{type}}", project_type).replace("{{type_label}}", TYPE_LABEL[project_type])
 
@@ -112,33 +90,6 @@ def write_skeleton(root: Path, name: str, project_type: str) -> None:
         (root / dest).write_text(text, encoding="utf-8")
     entry = ENTRY_FILE[project_type]
     shutil.copyfile(SKELETON_DIR / entry, root / "src" / entry)
-
-
-def _taken(d: Path, name: str) -> bool:
-    """An entry ``name`` exists in ``d`` under any spelling (``readme.md`` counts for
-    ``README.md``), or as a link, even a dangling one."""
-    try:
-        from .sync import name_key
-
-        return any(name_key(e.name) == name_key(name) for e in d.iterdir())
-    except OSError:
-        return True  # unreadable (or a file where a directory should be): leave it alone
-
-
-def fill_missing_docs(root: Path, name: str, project_type: str) -> list[str]:
-    """After a clone: add the project documents a new project has (CLAUDE.md,
-    DESIGN.md, README.md, src/CIRCUIT.md) that the repository lacks. Existing files
-    under any spelling and links are left alone; no code files. Left uncommitted
-    (git is manual). Returns the added paths (D44)."""
-    added = []
-    for dest, text in _doc_texts(name, project_type).items():
-        f = root / dest
-        d = f.parent
-        if d.is_symlink() or not d.is_dir() or _taken(d, f.name):
-            continue
-        f.write_text(text, encoding="utf-8")
-        added.append(dest)
-    return added
 
 
 async def create(projects_dir: Path, name: str, project_type: str) -> Path:
@@ -184,11 +135,9 @@ def unique_name(projects_dir: Path, base: str, taken: set[str]) -> str:
     return name
 
 
-Classifier = Callable[[Path], Awaitable[dict[str, Any]]]
-
-
-async def clone(projects_dir: Path, url: str, taken: set[str], classify: Classifier) -> tuple[Path, str, str]:
-    """Clone a repo. Returns (root, name, type). Raises ProjectError if unfit."""
+async def clone(projects_dir: Path, url: str, taken: set[str], board_runtime: str) -> tuple[Path, str, str]:
+    """Clone a boady project (D51): it must have ``boady.json`` whose type is the
+    connected board's runtime. Returns (root, name, type). Raises ProjectError if unfit."""
     url = (url or "").strip()
     if not url or url.startswith("-") or any(c in url for c in "\n\r\0 "):
         raise ProjectError("invalid_url")
@@ -201,28 +150,22 @@ async def clone(projects_dir: Path, url: str, taken: set[str], classify: Classif
         raise ProjectError(f"clone_failed: {e}") from e
     from .sync import MirrorPathError, mirror_src
 
+    def unfit(msg: str) -> ProjectError:
+        shutil.rmtree(root, ignore_errors=True)
+        return ProjectError(msg)
+
     try:
         mirror_src(root)
     except MirrorPathError as e:
-        shutil.rmtree(root, ignore_errors=True)
-        raise ProjectError(f"repo_unfit: {e}") from e
+        raise unfit(f"repo_unfit: {e}") from e
     links = [n for n in METADATA_FILES if (root / n).is_symlink()]
     if links:
-        shutil.rmtree(root, ignore_errors=True)
-        raise ProjectError(f"repo_unfit: {links[0]} is a symbolic link; boady reads and writes it without asking, so it must be a regular file")
+        raise unfit(f"repo_unfit: {links[0]} is a symbolic link; boady reads and writes it without asking, so it must be a regular file")
     project_type = read_type(root)
     if project_type is None:
-        try:
-            verdict = await classify(root)
-        except Exception as e:
-            shutil.rmtree(root, ignore_errors=True)
-            raise ProjectError(f"classify_failed: {e}") from e
-        if verdict.get("type") not in PROJECT_TYPES:
-            shutil.rmtree(root, ignore_errors=True)
-            raise ProjectError("repo_unfit: " + str(verdict.get("reason") or "type could not be determined"))
-        project_type = verdict["type"]
-        write_type(root, project_type)  # left uncommitted: git is manual
-    fill_missing_docs(root, name, project_type)
+        raise unfit("not_a_boady_project: the repository has no valid boady.json")
+    if project_type != board_runtime:
+        raise unfit(f"type_mismatch: the project is {project_type}, the connected board runs {board_runtime}")
     return root, name, project_type
 
 
@@ -231,15 +174,3 @@ def delete_dir(projects_dir: Path, root: Path) -> None:
     if base not in root_r.parents:
         raise ProjectError("refusing to delete a directory outside the projects folder")
     shutil.rmtree(root_r, ignore_errors=True)
-
-
-def parse_verdict(text: str) -> dict[str, Any]:
-    """Extract the last JSON object from the classifier's final answer."""
-    for m in reversed(list(re.finditer(r"\{[^{}]*\}", text or ""))):
-        try:
-            data = json.loads(m.group(0))
-        except json.JSONDecodeError:
-            continue
-        if isinstance(data, dict) and "type" in data:
-            return data
-    return {"type": "reject", "reason": "no verdict"}

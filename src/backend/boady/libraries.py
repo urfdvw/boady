@@ -1,8 +1,8 @@
 """Library management on the mirror ``src/`` (never on the board).
 
-CircuitPython: circup with ``--path <project>/src``; circup reads the CircuitPython
-version and board id from ``src/boot_out.txt`` (pulled from the board on
-connect). MicroPython: mpremote's mip writing into ``src/lib`` through a mirror
+CircuitPython: circup with ``--path <project>/src`` plus ``--cpy-version`` and
+``--board-id`` taken from ``boot_out.txt`` in the mirror (the board's copy, D49);
+circup's disk backend does not read ``boot_out.txt`` when both are given. MicroPython: mpremote's mip writing into ``src/lib`` through a mirror
 transport (``mip_mirror``); there is no manifest, so "installed" means the
 top-level entries of ``src/lib``.
 """
@@ -58,14 +58,26 @@ def _circup() -> list[str]:
     return [found]
 
 
-def _check_ready(src: Path) -> None:
-    if not (src / "boot_out.txt").is_file():
-        raise LibraryError("no_boot_out: connect the board once so boot_out.txt is pulled into src/")
+Board = tuple[str, str]  # (CircuitPython version, board id)
 
 
-async def circup(src: Path, *args: str, timeout: float = 600) -> str:
-    _check_ready(src)
-    res = await run([*_circup(), "--path", str(src), *args], cwd=src.parent, timeout=timeout)
+def board_from_boot_out(text: str | None) -> Board | None:
+    """Parsed exactly as circup parses ``boot_out.txt``."""
+    if not text:
+        return None
+    try:
+        from circup.backends import Backend
+
+        version, board_id = Backend.parse_boot_out_file(text)
+    except Exception:
+        return None
+    return (version, board_id) if version and board_id else None
+
+
+async def circup(src: Path, *args: str, board: Board | None = None, timeout: float = 600) -> str:
+    if board is None:
+        raise LibraryError("no_board_info: connect the board so its boot_out.txt is read into the mirror")
+    res = await run([*_circup(), "--path", str(src), "--cpy-version", board[0], "--board-id", board[1], *args], cwd=src.parent, timeout=timeout)
     out = (res.stdout + "\n" + res.stderr).strip()
     if not res.ok or "There was a problem downloading" in out:
         raise LibraryError(out.splitlines()[-1] if out else f"circup exit {res.code}")
@@ -117,12 +129,12 @@ def _mp_entries(src: Path) -> list[dict[str, Any]]:
     return out
 
 
-async def list_installed(project_type: str, src: Path) -> list[dict[str, Any]]:
+async def list_installed(project_type: str, src: Path, board: Board | None = None) -> list[dict[str, Any]]:
     _check_lib(src)
     if project_type == "micropython":
         return _mp_entries(src)
-    installed = parse_freeze(await circup(src, "freeze"))
-    outdated = parse_outdated(await circup(src, "list"))
+    installed = parse_freeze(await circup(src, "freeze", board=board))
+    outdated = parse_outdated(await circup(src, "list", board=board))
     return [
         {"name": n, "version": v, "latest": outdated.get(n, {}).get("latest"), "outdated": n in outdated,
          "reason": outdated.get(n, {}).get("reason", "")}
@@ -130,7 +142,7 @@ async def list_installed(project_type: str, src: Path) -> list[dict[str, Any]]:
     ]
 
 
-async def search(project_type: str, src: Path, query: str) -> list[str]:
+async def search(project_type: str, src: Path, query: str, board: Board | None = None) -> list[str]:
     q = query.strip()
     if project_type == "micropython":
         from . import mip_mirror
@@ -143,7 +155,7 @@ async def search(project_type: str, src: Path, query: str) -> list[str]:
         return sorted(p["name"] for p in pkgs if ql in p.get("name", "").lower() or ql in p.get("description", "").lower())[:200]
     if q and not NAME_RE.match(q):
         raise LibraryError("invalid_name")
-    return parse_show(await circup(src, "show", *([q] if q else [])))[:200]
+    return parse_show(await circup(src, "show", *([q] if q else []), board=board))[:200]
 
 
 def _names(names: list[str]) -> list[str]:
@@ -155,7 +167,7 @@ def _names(names: list[str]) -> list[str]:
 MIP_PKG_RE = re.compile(r"^(?:[A-Za-z0-9_][A-Za-z0-9_.\-]*|(?:github|gitlab|codeberg):[A-Za-z0-9_.\-/]+|https://[^\s]+)(?:@[A-Za-z0-9_.\-]+)?$")
 
 
-async def install(project_type: str, src: Path, names: list[str], mpy_version: int | None = None) -> str:
+async def install(project_type: str, src: Path, names: list[str], mpy_version: int | None = None, board: Board | None = None) -> str:
     _check_lib(src)
     if project_type == "micropython":
         from . import mip_mirror
@@ -177,17 +189,17 @@ async def install(project_type: str, src: Path, names: list[str], mpy_version: i
     local = [n for n in names if n.endswith((".py", ".mpy")) or os.path.lexists(src.parent / n)]
     if local:
         raise LibraryError(f"invalid_name: {local[0]!r} is a file, not a bundle library name")
-    return await circup(src, "install", *names)
+    return await circup(src, "install", *names, board=board)
 
 
-async def update(project_type: str, src: Path) -> str:
+async def update(project_type: str, src: Path, board: Board | None = None) -> str:
     _check_lib(src)
     if project_type == "micropython":
         raise LibraryError("not_available: mip has no update; install the package again")
-    return await circup(src, "update", "--all")
+    return await circup(src, "update", "--all", board=board)
 
 
-async def uninstall(project_type: str, src: Path, names: list[str]) -> str:
+async def uninstall(project_type: str, src: Path, names: list[str], board: Board | None = None) -> str:
     _check_lib(src)
     if project_type == "micropython":
         lib = (src / "lib").resolve()
@@ -207,4 +219,4 @@ async def uninstall(project_type: str, src: Path, names: list[str]) -> str:
         if not removed:
             raise LibraryError("not_installed")
         return "removed " + ", ".join(removed)
-    return await circup(src, "uninstall", *_names(names))
+    return await circup(src, "uninstall", *_names(names), board=board)

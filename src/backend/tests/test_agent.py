@@ -28,16 +28,14 @@ def session(project, audit=None, emit=None):
     return AgentSession(project, _emit, ask, None, [], env={}, audit=audit)
 
 
-async def test_test_project_prompt_describes_the_emulator(project):
-    """Review 7, prompt finding 6: the agent must know a test project's board is the emulator."""
-    s = session(project)
-    assert "emulated Raspberry Pi Pico" not in s.build_options().system_prompt["append"]
-    # the first connection writes the board kind after the session object exists
-    projects.write_board(project.path, "rp2040js")
+async def test_virtual_board_prompt_describes_the_emulator(project):
+    """D52: the agent must know when the connected board is a virtual board."""
+    virtual = {"on": False}
+    s = AgentSession(project, None, None, None, [], env={}, virtual_board=lambda: virtual["on"])
+    assert "Emulator tab" not in s.build_options().system_prompt["append"]
+    virtual["on"] = True  # the board can change after the session object exists
     append = s.build_options().system_prompt["append"]
-    assert "emulated Raspberry Pi Pico" in append and "Emulator tab" in append
-    projects.write_board(project.path, "usb")
-    assert "emulated Raspberry Pi Pico" not in s.build_options().system_prompt["append"]
+    assert "virtual board" in append.lower() and "Emulator tab" in append
 
 
 async def test_pre_tool_use_denies_in_the_hook_format_and_audits(project):
@@ -46,7 +44,7 @@ async def test_pre_tool_use_denies_in_the_hook_format_and_audits(project):
     out = await s._pre_tool_use({"tool_name": "Bash", "tool_input": {"command": "git status | cat"}}, "t1", None)
     assert out["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert "single whitelisted commands" in out["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "single git commands" in out["hookSpecificOutput"]["permissionDecisionReason"]
     assert await s._pre_tool_use({"tool_name": "Bash", "tool_input": {"command": "git status"}}, "t2", None) == {}
     logged = [json.loads(x) for x in lines]
     assert [x["tool"] for x in logged] == ["Bash", "Bash"]
