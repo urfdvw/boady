@@ -108,7 +108,7 @@ def test_hard_block_tools(tool, inp, blocked):
         ("git grep -n -e open", False),
         # no false positives on values (code review #16)
         ("git grep -eOrder", False),
-        ("git grep -e -O2", False),
+        ("git grep -e -O2", True),  # code review #48: values of text options are checked for options too
         ('git commit -m "/tmp note"', False),
         ("git commit -m .git", False),
         ("git commit --message=/etc/x", False),
@@ -122,6 +122,18 @@ def test_hard_block_tools(tool, inp, blocked):
         ("git checkout -m /etc/passwd", True),
         ("git rebase -i HEAD~1", False),
         ("git log --oneline -O src/order.txt", False),
+        # code review #48: --pretty alone and stash list/show -m take no value
+        ("git log -1 --pretty --output=.git/config '--format=x'", True),
+        ("git show --pretty --output=../x", True),
+        ("git diff --pretty --output=../x", True),
+        ("git stash list -m --output=/tmp/x", True),
+        ("git stash show -m --output=/tmp/x", True),
+        ("git stash list -m /tmp/x", True),
+        ("git log --pretty /etc/passwd", True),
+        ("git log --pretty=/etc/x", False),
+        ("git stash -m /tmp/note", False),
+        ("git stash store -m ../note abc123", False),
+        ('git commit -m "--output fix"', False),
     ],
 )
 def test_hard_block_bash(cmd, blocked):

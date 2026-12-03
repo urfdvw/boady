@@ -48,15 +48,21 @@ GIT_DENY_OPTS = ("--output", "--output-directory", "--upload-pack", "--receive-p
 # (``grep -eOrder`` is the pattern "Order", not -O; code review #16).
 GIT_DENY_SHORT = {"rebase": ("x", "sXC"), "grep": ("O", "efABCm")}
 # Options whose value is text (a message, pattern or format), never a path: their values
-# are not checked as paths (``commit -m "/tmp note"``; code review #16).
+# are not checked as paths (``commit -m "/tmp note"``; code review #16). Only options that
+# always take the next argument as their value may be listed: ``--pretty`` alone means
+# ``--pretty=medium`` and ``stash list -m`` is a diff flag, so the argument after them is
+# read by git as an option of its own (``--output=...``; code review #48).
 GIT_TEXT_OPTS = {
     "commit": {"-m", "--message"},
     "tag": {"-m", "--message"},
-    "stash": {"-m", "--message"},
     "merge": {"-m"},
     "grep": {"-e"},
-    **{sub: {"-S", "-G", "--grep", "--format", "--pretty", "--author", "--committer"} for sub in ("log", "show", "shortlog", "rev-list", "diff")},
+    **{sub: {"-S", "-G", "--grep", "--author", "--committer"} for sub in ("log", "show", "shortlog", "rev-list")},
+    "diff": {"-S", "-G"},
 }
+# ... and those whose value is text only in the ``--x=value`` form
+GIT_TEXT_EQ = {sub: {"--format", "--pretty"} for sub in ("log", "show", "shortlog", "rev-list", "diff")}
+GIT_STASH_MESSAGE = {"-m", "--message"}  # for ``stash``, ``stash push`` and ``stash store`` only
 GIT_CONFIG_READ = ("--get", "--get-all", "--get-regexp", "--list", "-l")
 SHELL_META = (";", "&", "|", "`", "$(", ">", "<", "\n", "\r")
 GIT_GLOBAL_OK = "--literal-pathspecs"  # the one git global option the agent may use (D48)
@@ -272,10 +278,23 @@ def _readings(a: str) -> list[str]:
     return out
 
 
+def _text_opts(argv: list[str]) -> tuple[set[str], set[str]]:
+    """(options taking a separate text value, options with an ``=`` text value) of a git command."""
+    if argv[0] != "git" or len(argv) < 2:
+        return set(), set()
+    sub = argv[1]
+    if sub == "stash":
+        verb = argv[2] if len(argv) > 2 and not argv[2].startswith("-") else None  # options first: push
+        text = GIT_STASH_MESSAGE if verb in (None, "push", "store") else set()
+        return text, text
+    text = GIT_TEXT_OPTS.get(sub, set())
+    return text, text | GIT_TEXT_EQ.get(sub, set())
+
+
 def _args_leave_root(argv: list[str], root: Path) -> bool:
     """Any argument that git could read as a path outside the project or into a ``.git``.
     Only the values of text options (messages, patterns, formats) are not paths."""
-    text = GIT_TEXT_OPTS.get(argv[1], set()) if argv[0] == "git" and len(argv) > 1 else set()
+    text, text_eq = _text_opts(argv)
     skip = False
     for a in argv[1:]:
         if skip:  # the value of a text option
@@ -284,7 +303,7 @@ def _args_leave_root(argv: list[str], root: Path) -> bool:
         if a in text:
             skip = True
             continue
-        if a.startswith("--") and a.partition("=")[0] in text:  # --message=text
+        if a.startswith("--") and "=" in a and a.partition("=")[0] in text_eq:  # --message=text
             continue
         if a.startswith("-") and not a.startswith("--") and len(a) > 2 and a[:2] in text:  # -m"text"
             continue
@@ -401,15 +420,9 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
         return f"git {argv[1]} is not available in boady."
     if argv[1] == "config" and not _config_read(argv[2:]):
         return "Changing git config is not allowed (only `git config --local --get/--get-all/--get-regexp/--list ...`, the project's own config)."
-    text = GIT_TEXT_OPTS.get(argv[1], set())
-    skip = False
+    # every argument, values of text options too: a value that git does not take as one
+    # would be an option of its own (code review #48); a refused message is harmless
     for a in argv[2:]:
-        if skip:  # a message or pattern, e.g. grep -e -O2 (but -e -e -O is -O again)
-            skip = False
-            continue
-        if a in text:
-            skip = True
-            continue
         denied = _denied_option(argv[1], a)
         if denied:
             return f"git option {denied} is not allowed (it writes files or runs programs)."
