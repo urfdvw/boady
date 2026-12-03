@@ -217,12 +217,14 @@ export async function deleteBoard(id: string, kv: KeyValue | null = browserStora
   removeParts(id, kv);
 }
 
-/** Exported for tests. */
+/** Exported for tests. ``undefined`` only when the board has no saved image (a new board);
+ *  a failed read is thrown: taken for a new board, the start would flash the firmware afresh
+ *  and store that over the board's files (code review #55). */
 export async function loadFlash(id: string): Promise<Uint8Array | undefined> {
   try {
     return await idb<Uint8Array | undefined>("flash", "readonly", (s) => s.get(id));
-  } catch {
-    return undefined;
+  } catch (e: any) {
+    throw new Error(`flash_not_read: ${e?.message || e}`);
   }
 }
 
@@ -265,7 +267,10 @@ async function firmwareOf(b: VirtualBoard, env: EmulatorEnv): Promise<Uint8Array
  * firmware freshly flashed; the image is saved at once, so the board keeps that firmware. */
 export async function startBoard(b: VirtualBoard, env: EmulatorEnv = browserEnv()): Promise<EmulatorLink> {
   const saved = await loadFlash(b.id);
-  const flash = saved && saved.length === FLASH_SIZE ? saved : null;
+  // a stored image of the wrong size is reported, never replaced: the user decides whether
+  // to delete the board (code review #55)
+  if (saved !== undefined && !(saved instanceof Uint8Array && saved.length === FLASH_SIZE)) throw new Error("flash_damaged");
+  const flash = saved ?? null;
   const firmware = flash ? null : await firmwareOf(b, env);
   const worker = env.worker();
   const host = new WorkerHost(worker);

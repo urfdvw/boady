@@ -195,6 +195,31 @@ describe("virtual boards in IndexedDB (D52)", () => {
     expect(await loadFlash(b.id)).toBeFalsy();
   });
 
+  it("a failed read of the saved image stops the start and keeps the image (code review #55)", async () => {
+    const b = await createBoard({ name: "flaky", runtime: "circuitpython" });
+    await saveFlash(b.id, new Uint8Array(2 * 1024 * 1024).fill(9));
+    const open = indexedDB.open;
+    (indexedDB as any).open = () => {
+      const r: any = { error: new Error("UnknownError") };
+      setTimeout(() => r.onerror?.());
+      return r;
+    };
+    let workers = 0;
+    const env = { fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) }), worker: () => (workers++, new FakeWorker()), storage: null };
+    try {
+      await expect(startBoard(b, env)).rejects.toThrow("flash_not_read");
+    } finally {
+      (indexedDB as any).open = open;
+    }
+    expect(workers).toBe(0);
+    expect((await loadFlash(b.id))![12345]).toBe(9);
+    // a stored image of the wrong size is reported, not replaced
+    await saveFlash(b.id, new Uint8Array(1024).fill(4));
+    await expect(startBoard(b, env)).rejects.toThrow("flash_damaged");
+    expect(workers).toBe(0);
+    expect((await loadFlash(b.id))!.length).toBe(1024);
+  });
+
   it("a board with a saved image is never flashed again (D52, code review #8)", async () => {
     const b = await createBoard({ name: "kept", runtime: "circuitpython" });
     await saveFlash(b.id, new Uint8Array(2 * 1024 * 1024).fill(9));
