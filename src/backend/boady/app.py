@@ -447,7 +447,7 @@ class App:
             d.error = f"unsupported_runtime: {runtime}"
             await self.push_state()
             return
-        p = self.project
+        p = self.project and self._fresh_type(self.project)
         if p is not None and p.board_uid in (None, uid):
             # the same board again (resume), or the project being created binds this board
             if p.type != runtime:
@@ -462,7 +462,7 @@ class App:
             await self.close_project()
         cands = self.table.by_uid(uid)
         if len(cands) == 1:
-            c = cands[0]
+            c = self._fresh_type(cands[0])
             if c.type != runtime:
                 await self.runtime_mismatch(c, runtime)
                 return
@@ -498,6 +498,15 @@ class App:
         if p.board_uid and p.board_uid != d.uid:
             return f"board_other_project: the connected board ({d.uid}) is bound to another project, not to '{p.name}' ({p.board_uid})."
         return None
+
+    def _fresh_type(self, p: Project) -> Project:
+        """``p`` with its type re-read from ``boady.json``: the table only caches it, and a
+        pulled commit can change the file, so the board is checked against the file
+        itself (code review #49)."""
+        actual = projects.read_type(p.path) if p.path.is_dir() else None
+        if actual is not None and actual != p.type:
+            p = self.table.update(p.id, type=actual)
+        return p
 
     async def runtime_mismatch(self, p: Project, runtime: str) -> None:
         """Stop everything, tell the user, back to the project page."""
@@ -623,6 +632,7 @@ class App:
             proj = self.table.get(str(p.get("id")))
             if proj is None:
                 raise projects.ProjectError("unknown_project")
+            proj = self._fresh_type(proj)
             runtime = self._board_runtime()
             if proj.type != runtime:
                 raise projects.ProjectError(f"runtime_mismatch: the project is {proj.type}, the board runs {runtime}")

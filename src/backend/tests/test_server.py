@@ -395,6 +395,30 @@ async def test_select_refuses_another_runtime(env):
     assert app.table.get(pid).board_uid == VIRTUAL_UID
 
 
+@pytest.mark.parametrize("how", ["resume", "uid", "select"])
+async def test_board_checked_against_boady_json_itself(env, how):
+    """Code review #49: the table only caches the type; a pulled commit that changed
+    boady.json must not open the project on a board with the other runtime."""
+    app, client = env
+    ws = await connect(client, app.token)
+    pid = await board_and_project(ws, "p")
+    (app.project.path / "boady.json").write_text('{"type": "micropython"}')
+    if how != "resume":
+        await app.close_project()  # e.g. a restart of the backend
+    await ws.send({"type": "device.detached"})
+    ws.inbox.clear()
+    if how == "select":
+        await attach_virtual(ws, {}, uid="0000000000000004", board_id="v4")
+        await ws.wait(lambda m: m["type"] == "project.select_required")
+        r = await ws.action("project.select", {"id": pid}, "s")
+        assert not r["ok"] and "runtime_mismatch" in r["error"]
+    else:
+        await attach_virtual(ws, {})
+        sel = await ws.wait(lambda m: m["type"] == "project.select_required" and m["reason"] == "runtime_mismatch")
+        assert sel["expected"] == "micropython"
+    assert app.project is None and app.table.get(pid).type == "micropython"
+
+
 async def test_virtual_board_is_never_identified(env, fake_client):
     app, client = env
     ws = await connect(client, app.token)

@@ -183,6 +183,20 @@ def _repo_marker(a: str) -> bool:
     return bool(name) and name.rstrip(". ").casefold() == "head"
 
 
+def _project_config(root: Path, a: str) -> bool:
+    """The project's ``boady.json`` (any spelling): its type is fixed at creation (spec
+    「项目类型」; code review #49)."""
+    if not a:
+        return False
+    p = Path(os.path.expanduser(a))
+    full = p if p.is_absolute() else root / p
+    try:
+        real = full.resolve()
+    except OSError:
+        return False
+    return real.parent == root.resolve() and real.name.rstrip(". ").casefold() == "boady.json"
+
+
 def _bad_target(root: Path, a: str) -> bool:
     """An argument that leads outside the project or into a git directory (git mv /
     checkout into ``.git/hooks`` would plant a program git runs; code review #2, #21)."""
@@ -495,6 +509,8 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
             return "outside_project: the pattern can reach outside the project (absolute or .. alternatives)."
         if tool in ("Edit", "Write") and _git_part(root, str(inp.get("file_path") or "")):
             return "Writing inside .git (of the project or of any repository in it) is not allowed."
+        if tool in ("Edit", "Write") and _project_config(root, str(inp.get("file_path") or "")):
+            return "boady.json holds the project type, which is fixed when the project is created; it cannot be changed."
         if tool in ("Edit", "Write") and _repo_marker(str(inp.get("file_path") or "")):
             return "A file named HEAD is not allowed: it would make its folder a git repository."
         return None

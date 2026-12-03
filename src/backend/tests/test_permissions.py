@@ -216,6 +216,19 @@ def test_nested_repositories_and_local_remotes_are_refused(tmp_path):
     assert hard_block("Write", {"file_path": "src/my.github/x.py"}, root) is None
 
 
+def test_boady_json_cannot_be_changed(tmp_path):
+    """Code review #49: the project type is fixed at creation (spec 项目类型)."""
+    root = tmp_path / "proj"
+    (root / "src").mkdir(parents=True)
+    (root / "boady.json").write_text('{"type": "circuitpython"}')
+    (root / "cfg").symlink_to(root / "boady.json")
+    for p in ("boady.json", str(root / "boady.json"), "src/../boady.json", "BOADY.JSON", "cfg"):
+        for tool in ("Write", "Edit"):
+            assert hard_block(tool, {"file_path": p}, root), (tool, p)
+    assert hard_block("Read", {"file_path": "boady.json"}, root) is None
+    assert hard_block("Write", {"file_path": "src/boady.json"}, root) is None
+
+
 def test_remote_commands_parse_options_exactly(tmp_path):
     """Code review #50: an abbreviated option (git accepts any unambiguous one) or an option
     whose value boady misjudged shifted the repository argument past the check."""
