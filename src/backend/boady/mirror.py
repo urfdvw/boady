@@ -40,7 +40,12 @@ class Mirror:
 
     # ---- storage ---------------------------------------------------------
     def meta(self) -> dict[str, Any]:
-        data = read_json(self.meta_file, None)
+        """A missing or unreadable ``meta.json`` is an empty, untrusted mirror: the next
+        read of the board rebuilds it (it is only a cache of the board)."""
+        try:
+            data = read_json(self.meta_file, None)
+        except (ValueError, OSError):
+            data = None
         if not isinstance(data, dict):
             return {"board_uid": None, "time": None, "complete": False, "files": {}}
         data.setdefault("files", {})
