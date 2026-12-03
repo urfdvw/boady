@@ -14,5 +14,5 @@ A {{type_label}} project developed with [boady](https://github.com/urfdvw/boady)
 ## Developing with an agent
 
 - Everything in `src/` is the board's root filesystem; the rest of the repo stays in git only.
-- Edit the mirror (`src/`), then sync it to the board from boady (Device tab) or let the agent call `sync_to_device`.
+- Edit the files in `src/`; files that differ from the board are listed as unsaved in boady's Files tab. Save them to the board there (per file or all), or let the agent call `sync_to_device`.
 - Hardware notes live in `src/CIRCUIT.md`, goals and architecture in `DESIGN.md`.
