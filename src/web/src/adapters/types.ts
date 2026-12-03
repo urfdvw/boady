@@ -36,4 +36,7 @@ export interface Hardware {
   bind?(sink: HwSink): void;
   /** The backend accepted our hello (first connect or reconnect). */
   onConnected?(): void;
+  /** Another window took over: close the ports and stop a virtual board, so that window
+   *  can open them (code review, #23). */
+  release?(): void;
 }

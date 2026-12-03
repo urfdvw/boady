@@ -319,6 +319,11 @@ export class DeviceManager implements Hardware {
     return [conns[replIdx], conns[1 - replIdx]];
   }
 
+  /** Hardware.release: the window was replaced by another one. */
+  release(): void {
+    void this.disconnect(true);
+  }
+
   async disconnect(silent: boolean): Promise<void> {
     const conns = Object.values(this.conns).filter(Boolean) as PortConn[];
     if (!conns.length) return;

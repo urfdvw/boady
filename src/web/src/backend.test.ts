@@ -33,7 +33,7 @@ function setup() {
   const b = new Backend(conn, hw, "old-token");
   b.start();
   conn.onMessage({ type: "hello.ok" });
-  return { b, conn, signals, done: (v: any) => finish(v) };
+  return { b, conn, hw, signals, done: (v: any) => finish(v) };
 }
 
 describe("backend client review fixes", () => {
@@ -49,11 +49,14 @@ describe("backend client review fixes", () => {
     expect(conn.sent.some((m) => m.type === "hw.response")).toBe(false);
   });
 
-  it("aborts hardware work when replaced by another frontend", () => {
-    const { conn, signals } = setup();
+  it("aborts hardware work and releases the hardware when replaced by another frontend", () => {
+    const { conn, signals, hw } = setup();
+    let released = 0;
+    hw.release = () => released++;
     conn.onMessage({ type: "hw.request", id: "hw1", op: "fs.read_all", params: {} });
     conn.onMessage({ type: "replaced" });
     expect(signals[0].aborted).toBe(true);
+    expect(released).toBe(1); // code review, #23
   });
 
   it("action ids differ between page loads (review 2, finding 7)", () => {

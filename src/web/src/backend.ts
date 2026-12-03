@@ -234,6 +234,7 @@ export class Backend {
       case "replaced":
         this.abortHardware();
         this.conn.close();
+        this.hw.release?.();
         this.set({ status: "replaced" });
         break;
       case "state":
