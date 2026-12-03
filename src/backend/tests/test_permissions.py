@@ -101,6 +101,25 @@ def test_hard_block_git_dir():
     assert hard_block("Write", {"file_path": "/tmp/proj/src/code.py"}, ROOT) is None
 
 
+def test_git_arguments_cannot_reach_git_dir(tmp_path):
+    """Code review #2: git mv / checkout / restore into .git planted an executable hook."""
+    root = tmp_path / "proj"
+    (root / ".git" / "hooks").mkdir(parents=True)
+    (root / "src").mkdir()
+    for cmd in (
+        "git mv h.sh .git/hooks/post-checkout",
+        "git mv h.sh src/../.git/hooks/post-checkout",
+        "git checkout HEAD -- .git/hooks/pre-commit",
+        "git restore --source=HEAD --worktree=.git/x",
+        "git --literal-pathspecs add .git",
+    ):
+        assert hard_block("Bash", {"command": cmd}, root), cmd
+    (root / "gitlink").symlink_to(root / ".git")
+    assert hard_block("Bash", {"command": "git mv h.sh gitlink/hooks/post-checkout"}, root)
+    for cmd in ("git add src/.gitignore", "git mv a.py src/b.py", "git checkout HEAD~1 -- src", "git add .gitignore"):
+        assert hard_block("Bash", {"command": cmd}, root) is None, cmd
+
+
 def _case_insensitive(d: Path) -> bool:
     probe = d / "CaseProbe"
     probe.write_text("x")

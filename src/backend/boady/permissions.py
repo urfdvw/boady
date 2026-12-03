@@ -127,15 +127,21 @@ def _leaves(root: Path, a: str) -> bool:
     return bool(a) and os.path.lexists(root / a) and not is_within(root / a, root)
 
 
+def _bad_target(root: Path, a: str) -> bool:
+    """An argument that leads outside the project or into its ``.git`` (git mv / checkout
+    into ``.git/hooks`` would plant a program git runs; code review #2)."""
+    return bool(a) and (_leaves(root, a) or in_git_dir(root, Path(a)))
+
+
 def _args_leave_root(argv: list[str], root: Path) -> bool:
     for a in argv[1:]:
         if a.startswith("--"):
-            if "=" in a and _leaves(root, a.split("=", 1)[1]):  # --x=/elsewhere
+            if "=" in a and _bad_target(root, a.split("=", 1)[1]):  # --x=/elsewhere
                 return True
             continue
-        if a.startswith("-") and len(a) > 2 and _leaves(root, a[2:]):  # -O/elsewhere
+        if a.startswith("-") and len(a) > 2 and _bad_target(root, a[2:]):  # -O/elsewhere
             return True
-        if not a.startswith("-") and _leaves(root, a):
+        if not a.startswith("-") and _bad_target(root, a):
             return True
     return False
 
@@ -185,7 +191,7 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
         if denied:
             return f"git option {denied} is not allowed (it writes files or runs programs)."
     if _args_leave_root(argv, root):
-        return "outside_project: an argument points outside the project."
+        return "outside_project: an argument points outside the project or into .git."
     return None
 
 
