@@ -22,7 +22,10 @@
     "lib/.git/HEAD",
     ".GIT/config",
     ".git./config",
-    "a/.git /hooks/x"
+    "a/.git /hooks/x",
+    "evil/HEAD",
+    "lib/x/head",
+    "HEAD. "
   ],
   "kept": [
     "code.py",
@@ -36,6 +39,9 @@
     ".gitignore",
     "lib/.github/x.py",
     "my.git/x.py",
-    "git/config"
+    "git/config",
+    "head/x.py",
+    "lib/HEADER.py",
+    "heads/main.py"
   ]
 }

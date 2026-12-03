@@ -361,3 +361,18 @@ def test_only_builtin_merge_strategies(tmp_path):
     for cmd in ("git merge -s ort side", "git merge --strategy=ours side", "git cherry-pick -s side", "git revert -s HEAD",
                 "git merge -X theirs side", "git rebase --strategy-option=theirs main", "git merge --no-ff -m 'msg' side"):
         assert hard_block("Bash", {"command": cmd}, root) is None, cmd
+
+
+def test_no_file_named_head(tmp_path):
+    """Code review #45: HEAD + config + objects/ + refs/ under any folder name is a bare
+    repository; a git started in that folder ran its core.fsmonitor."""
+    root = tmp_path / "proj"
+    (root / ".git").mkdir(parents=True)
+    for tool, path in (("Write", "src/evil/HEAD"), ("Edit", "src/evil/head"), ("Write", "x/HEAD. ")):
+        assert hard_block(tool, {"file_path": path}, root), path
+    for cmd in ("git mv a src/evil/HEAD", "git mv -f a -- --x/../evil/head"):
+        assert hard_block("Bash", {"command": cmd}, root), cmd
+    assert hard_block("Write", {"file_path": "src/evil/config"}, root) is None
+    assert hard_block("Write", {"file_path": "src/HEADER.py"}, root) is None
+    for cmd in ("git diff HEAD", "git log origin/HEAD", "git reset HEAD~1", "git show HEAD:src/x.py", "git mv a.py src/b.py"):
+        assert hard_block("Bash", {"command": cmd}, root) is None, cmd

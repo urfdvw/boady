@@ -26,16 +26,22 @@ EXCLUDE_NAMES = frozenset(_EXCLUDE["names"])
 EXCLUDE_PREFIXES = tuple(_EXCLUDE["prefixes"])
 EXCLUDE_ROOT_FILES = frozenset(_EXCLUDE["root_files"])
 EXCLUDE_FOLDED = frozenset(n.casefold() for n in _EXCLUDE["folded_names"])
+EXCLUDE_FOLDED_FILES = frozenset(n.casefold() for n in _EXCLUDE["folded_file_names"])
+
+
+def fold_name(part: str) -> str:
+    """A name as Windows / macOS may match it: case folded, trailing dots and spaces gone."""
+    return part.rstrip(". ").casefold()
 
 
 def excluded(rel: str) -> bool:
     rel = rel.strip("/")
     if rel in EXCLUDE_ROOT_FILES:
         return True
-    return any(
-        part in EXCLUDE_NAMES or part.startswith(EXCLUDE_PREFIXES) or part.rstrip(". ").casefold() in EXCLUDE_FOLDED
-        for part in rel.split("/")
-    )
+    parts = rel.split("/")
+    if fold_name(parts[-1]) in EXCLUDE_FOLDED_FILES:
+        return True
+    return any(part in EXCLUDE_NAMES or part.startswith(EXCLUDE_PREFIXES) or fold_name(part) in EXCLUDE_FOLDED for part in parts)
 
 
 def sha256(data: bytes) -> str:

@@ -170,6 +170,13 @@ def _git_part(root: Path, a: str) -> bool:
         return False
 
 
+def _repo_marker(a: str) -> bool:
+    """A file named HEAD: with it (plus config, objects/, refs/) any folder is a bare git
+    repository whose config a git started there runs (code review #45)."""
+    name = a.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    return bool(name) and name.rstrip(". ").casefold() == "head"
+
+
 def _bad_target(root: Path, a: str) -> bool:
     """An argument that leads outside the project or into a git directory (git mv /
     checkout into ``.git/hooks`` would plant a program git runs; code review #2, #21)."""
@@ -378,6 +385,8 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
             return "outside_project: the pattern can reach outside the project (absolute or .. alternatives)."
         if tool in ("Edit", "Write") and _git_part(root, str(inp.get("file_path") or "")):
             return "Writing inside .git (of the project or of any repository in it) is not allowed."
+        if tool in ("Edit", "Write") and _repo_marker(str(inp.get("file_path") or "")):
+            return "A file named HEAD is not allowed: it would make its folder a git repository."
         return None
     if tool != "Bash":
         return f"{tool} is not available in boady."
@@ -409,6 +418,8 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
         return f"git merge strategy {strategy!r} is not allowed (only {', '.join(sorted(GIT_STRATEGIES))})."
     if _local_repo_arg(root, argv[1], argv[2:]):
         return "git may only push to, fetch from or add network repositories (https://, ssh://, git://, host:path) or configured remotes, not a path or file: URL on this computer."
+    if argv[1] == "mv" and any(_repo_marker(r) for a in argv[2:] for r in _readings(a)):
+        return "A file named HEAD is not allowed: it would make its folder a git repository."
     if _args_leave_root(argv, root):
         return "outside_project: an argument points outside the project or into .git."
     return None
