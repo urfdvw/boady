@@ -127,6 +127,10 @@ def history_items(session_id: str, directory: Path) -> list[dict[str, Any]]:
     return items
 
 
+class AgentBusy(RuntimeError):
+    """A message arrived while a turn runs or starts."""
+
+
 class AgentSession:
     def __init__(
         self,
@@ -159,6 +163,7 @@ class AgentSession:
         self.partial = ""  # streamed text of the current assistant block
         self._reader: asyncio.Task | None = None
         self._lock = asyncio.Lock()
+        self._starting = False
         self._client_prompt: Any = None  # system prompt the current client was started with
         self.on_turn_end: Callable[[], Awaitable[None]] | None = None
         self.on_tool_result: Callable[[], Awaitable[None]] | None = None
@@ -251,17 +256,23 @@ class AgentSession:
         self.running = False
 
     async def send(self, text: str) -> None:
-        if self.running:
-            raise RuntimeError("agent is already running")
-        await self.connect()
-        item = {"id": _new_id(), "kind": "user", "text": text}
-        self.items.append(item)
-        self.running = True
-        self.partial = ""
-        await self.emit({"kind": "item", "item": item})
-        await self.emit({"kind": "turn_start"})
-        assert self.client is not None
-        await self.client.query(text)
+        """Start a turn. A message while a turn runs or starts (the client may take seconds
+        to connect) raises ``AgentBusy`` and changes nothing (code review #42)."""
+        if self.running or self._starting:
+            raise AgentBusy("agent_busy")
+        self._starting = True
+        try:
+            await self.connect()
+            item = {"id": _new_id(), "kind": "user", "text": text}
+            self.items.append(item)
+            self.running = True
+            self.partial = ""
+            await self.emit({"kind": "item", "item": item})
+            await self.emit({"kind": "turn_start"})
+            assert self.client is not None
+            await self.client.query(text)
+        finally:
+            self._starting = False
 
     async def interrupt(self) -> None:
         if self.client is not None and self.running:

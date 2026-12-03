@@ -329,6 +329,7 @@
   "version.confirmPublish": "为这个项目创建私有 GitHub 仓库并推送？",
   "version.published": "已发布。",
   "notice.mirror_refreshed": "已读取板子：{files} 个文件，{unsaved} 个未保存。",
+  "notice.agent_busy": "Claude 还在工作，这条消息没有发出。请等这一轮结束，或按停止。",
   "notice.refresh_failed": "无法读取板子：{msg}",
   "err.refresh_needed": "请先读取当前板子。",
   "err.no_board": "请先连接并识别板子。",

@@ -18,7 +18,7 @@ from typing import Any, Awaitable, Callable
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 
 from . import commitmsg, files, gitops, identify, libraries, login, mcp_tools, pairing, permissions, projects, sync
-from .agent import AgentSession, claude_env
+from .agent import AgentBusy, AgentSession, claude_env
 from .config import PROJECT_TYPES, Paths
 from .hardware import DeviceState, HardwareBridge, HardwareError
 from .proc import ProcError, run
@@ -344,6 +344,10 @@ class App:
             return
         try:
             await self.session.send(text)
+        except AgentBusy:
+            # the running turn goes on; this message is not sent (code review #42)
+            await self.emit_agent({"kind": "item", "item": {"id": f"n{time.time()}", "kind": "notice", "level": "error", "text": "agent_busy"}})
+            return
         except Exception as e:
             await self.emit_agent({"kind": "item", "item": {"id": f"n{time.time()}", "kind": "notice", "level": "error", "text": f"Claude Code could not start: {e}"}})
             await self.emit_agent({"kind": "turn_end", "result": {"is_error": True, "subtype": "start_failed"}})

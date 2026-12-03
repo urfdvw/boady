@@ -329,6 +329,7 @@
   "version.confirmPublish": "Create a private GitHub repository for this project and push?",
   "version.published": "Published.",
   "notice.mirror_refreshed": "Board read: {files} files, {unsaved} unsaved.",
+  "notice.agent_busy": "Claude is still working; that message was not sent. Wait for the turn to end, or press Stop.",
   "notice.refresh_failed": "Could not read the board: {msg}",
   "err.refresh_needed": "Read the connected board first.",
   "err.no_board": "Connect and identify a board first.",

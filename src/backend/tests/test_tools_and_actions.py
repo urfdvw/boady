@@ -279,3 +279,19 @@ async def test_login_status_is_checked_again_while_logged_out(env, monkeypatch):
     state["logged_in"] = False
     r = await ws.action("login.status", {}, "s1")
     assert r["ok"] and r["result"]["claude"]["logged_in"] is False and state["calls"] == 3
+
+
+async def test_a_second_message_leaves_the_running_turn_alone(env, fake_client):
+    """Code review #42: a message sent before turn_start reached the page made the running
+    turn fail (start_failed) and disconnected its client."""
+
+    app, client = env
+    ws = await connect(client, app.token)
+    await board_and_project(ws, files={"code.py": b"x\n"})
+    await ws.send({"type": "user_message", "text": "first"})
+    await ws.send({"type": "user_message", "text": "second"})
+    note = await ws.wait(lambda m: m.get("type") == "agent_event" and m.get("kind") == "item" and m["item"].get("text") == "agent_busy", timeout=5)
+    assert note
+    c = fake_client.instances[-1]
+    assert c.queries == ["first"] and c.connected and app.session.running and app.session.client is c
+    assert not any(m.get("kind") == "turn_end" for m in ws.inbox if m.get("type") == "agent_event")
