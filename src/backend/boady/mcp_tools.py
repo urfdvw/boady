@@ -220,7 +220,9 @@ async def _refresh_mirror(ctx: ToolContext, root: Path, m: Mirror, still: Callab
         raise HardwareError("Device not connected.")
     _check_board(ctx)
     src = _src(root)
-    known = m.files() if m.meta().get("board_uid") == ctx.bridge.device.uid else {}
+    # only copies the mirror really holds: a hash whose content is lost would come back as
+    # `same` and the file would drop out of a mirror marked complete (code review #56)
+    known = m.intact() if m.meta().get("board_uid") == ctx.bridge.device.uid else {}
     res = await ctx.bridge.request("fs.read_all", {"known": known}, timeout=300) or {}
     still()
     log.debug("fs.read_all: read %s, same %s (known %s)", sorted((res.get("files") or {}).keys()), res.get("same"), sorted(known))
@@ -232,8 +234,9 @@ async def _refresh_mirror(ctx: ToolContext, root: Path, m: Mirror, still: Callab
     for rel in res.get("same") or []:
         if isinstance(rel, str) and rel in known and rel not in board and not sync.excluded(rel):
             data = m.read(rel)
-            if data is not None:
-                board[rel] = data
+            if data is None:  # lost since: never mark a mirror complete without the file
+                raise ValueError(f"mirror_damaged: the stored copy of {rel!r} is missing; refresh again")
+            board[rel] = data
     m.replace_all(board, ctx.bridge.device.uid)
     status = m.status(src)
     out: dict[str, Any] = {

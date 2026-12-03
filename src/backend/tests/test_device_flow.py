@@ -159,6 +159,23 @@ async def test_refresh_keeps_known_files_the_frontend_skipped(env, board, monkey
     assert app.mirror().files().keys() == {"code.py"} and app.mirror().read("code.py") == b"keep me"
 
 
+async def test_refresh_rereads_files_whose_stored_copy_is_lost(env, board):
+    """Code review #56: a hash in the mirror whose content was lost was still offered as
+    known; the board answered `same`, the file dropped out of a mirror marked complete,
+    and "don't save" then deleted the local copy."""
+    app, client = env
+    ws = await connect(client, app.token)
+    await project_on_real_board(ws, {"code.py": b"keep me", "x.py": b"x"})
+    m = app.mirror()
+    (m.blobs / m.files()["code.py"]).unlink()
+    (m.blobs / m.files()["x.py"]).write_bytes(b"changed on disk")
+    ws.hw_log.clear()
+    r = await ws.action("board.refresh", {}, "r")
+    assert r["ok"] and ws.hw_log[0]["params"]["known"] == {}
+    assert m.read("code.py") == b"keep me" and m.read("x.py") == b"x"
+    assert "code.py" not in r["result"]["local_only"]
+
+
 async def test_save_refuses_a_mirror_of_another_board(env, board):
     app, client = env
     ws = await connect(client, app.token)

@@ -64,10 +64,22 @@ class Mirror:
         except FileNotFoundError:
             return None
 
+    def intact(self) -> dict[str, str]:
+        """``files()`` without the entries whose stored copy is missing or no longer matches
+        its hash: only these may be offered to the board as known (code review #56)."""
+        out = {}
+        for rel, h in self.files().items():
+            try:
+                if sync.sha256((self.blobs / h).read_bytes()) == h:
+                    out[rel] = h
+            except OSError:
+                pass
+        return out
+
     def _put(self, data: bytes) -> str:
         h = sync.sha256(data)
         p = self.blobs / h
-        if not p.exists():
+        if not _holds(p, data):  # a damaged copy under this name is replaced (code review #56)
             self.blobs.mkdir(parents=True, exist_ok=True)
             tmp = p.with_suffix(".tmp")
             tmp.write_bytes(data)
@@ -172,3 +184,10 @@ class Mirror:
     def boot_out(self) -> str | None:
         data = self.read(BOOT_OUT)
         return data.decode("utf-8", errors="replace") if data is not None else None
+
+
+def _holds(p: Path, data: bytes) -> bool:
+    try:
+        return p.stat().st_size == len(data) and p.read_bytes() == data
+    except OSError:
+        return False
