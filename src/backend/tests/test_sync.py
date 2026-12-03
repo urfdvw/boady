@@ -41,8 +41,8 @@ def test_mirror_src_refuses_symlinks(tmp_path):
     outside.mkdir()
     (outside / "keep.txt").write_text("keep")
     (root / "src").symlink_to(outside)
-    with pytest.raises(sync.MirrorPathError):
-        sync.mirror_src(root)
+    with pytest.raises(sync.SrcPathError):
+        sync.local_src(root)
 
 
 def test_apply_paths_only_touches_given_files_and_refuses_links(tmp_path):

@@ -163,7 +163,7 @@ class App:
                 if m is not None:
                     meta = m.meta()
                     state["board"] = {
-                        "status": m.status(sync.mirror_src(p.path)),
+                        "status": m.status(sync.local_src(p.path)),
                         "mirror_time": meta.get("time"),
                         "complete": bool(meta.get("complete")),
                         "stale": not meta.get("complete") or meta.get("board_uid") != self.bridge.device.uid,
@@ -568,7 +568,7 @@ class App:
         try:
             result = await self.run_action(str(name), params)
             await self.reply_to(conn, {"type": "action.result", "id": rid, "ok": True, "result": result})
-        except (projects.ProjectError, files.PathError, ProcError, ValueError, HardwareError, libraries.LibraryError, sync.MirrorPathError, login.LoginError) as e:
+        except (projects.ProjectError, files.PathError, ProcError, ValueError, HardwareError, libraries.LibraryError, sync.SrcPathError, login.LoginError) as e:
             await self.reply_to(conn, {"type": "action.result", "id": rid, "ok": False, "error": str(e)})
         except Exception as e:
             log.exception("action %s failed", name)
@@ -711,7 +711,7 @@ class App:
             return {"output": out}
         # --- libraries (local git src/lib) ---
         if name.startswith("lib."):
-            src = sync.mirror_src(self._root())
+            src = sync.local_src(self._root())
             ptype = self.project.type if self.project else ""
             board = self.board_info()
             if name == "lib.list":

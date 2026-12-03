@@ -150,15 +150,15 @@ async def clone(projects_dir: Path, url: str, taken: set[str], board_runtime: st
     except ProcError as e:
         shutil.rmtree(root, ignore_errors=True)
         raise ProjectError(f"clone_failed: {e}") from e
-    from .sync import MirrorPathError, mirror_src
+    from .sync import SrcPathError, local_src
 
     def unfit(msg: str) -> ProjectError:
         shutil.rmtree(root, ignore_errors=True)
         return ProjectError(msg)
 
     try:
-        mirror_src(root)
-    except MirrorPathError as e:
+        local_src(root)
+    except SrcPathError as e:
         raise unfit(f"repo_unfit: {e}") from e
     links = [n for n in METADATA_FILES if (root / n).is_symlink()]
     if links:

@@ -1,4 +1,5 @@
-"""Helpers shared by the mirror (D49) and the local ``src/``.
+"""Helpers for the local ``src/`` (the project's copy, written by discard) and the
+mirror (D49, the board's copy).
 
 The board side is handled by the frontend through hw requests:
 
@@ -37,11 +38,11 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-class MirrorPathError(ValueError):
+class SrcPathError(ValueError):
     pass
 
 
-def mirror_src(root: Path) -> Path:
+def local_src(root: Path) -> Path:
     """The project's ``src/``, refusing a symlink or anything resolving outside the project.
 
     A cloned repository may contain a ``src`` symlink to an arbitrary place;
@@ -49,14 +50,14 @@ def mirror_src(root: Path) -> Path:
     """
     src = root / "src"
     if src.is_symlink():
-        raise MirrorPathError("src/ is a symbolic link; boady refuses to use it")
+        raise SrcPathError("src/ is a symbolic link; boady refuses to use it")
     r_root, r_src = root.resolve(), src.resolve()
     if r_root not in r_src.parents:
-        raise MirrorPathError("src/ resolves outside the project")
+        raise SrcPathError("src/ resolves outside the project")
     return src
 
 
-def mirror_files(src: Path) -> dict[str, Path]:
+def src_files(src: Path) -> dict[str, Path]:
     """Regular files under ``src`` (symlinks are neither followed nor listed)."""
     out: dict[str, Path] = {}
     if not src.is_dir() or src.is_symlink():
@@ -78,12 +79,12 @@ def mirror_files(src: Path) -> dict[str, Path]:
 
 
 def snapshot(src: Path) -> dict[str, bytes]:
-    """Contents of all mirror files at one moment (for an upload)."""
-    return {rel: p.read_bytes() for rel, p in mirror_files(src).items()}
+    """Contents of all local ``src/`` files at one moment (for a save)."""
+    return {rel: p.read_bytes() for rel, p in src_files(src).items()}
 
 
 def manifest(src: Path) -> dict[str, str]:
-    return {rel: sha256(p.read_bytes()) for rel, p in mirror_files(src).items()}
+    return {rel: sha256(p.read_bytes()) for rel, p in src_files(src).items()}
 
 
 def _safe_target(src: Path, rel: str) -> Path:
@@ -157,7 +158,8 @@ def _through_link(src: Path, rel: str) -> bool:
 
 
 def apply_paths(src: Path, board_files: dict[str, str], paths: list[str]) -> dict[str, list[str]]:
-    """Make only ``paths`` in the mirror equal to the board; nothing else changes.
+    """Make only ``paths`` in the local ``src/`` equal to the board (discard); nothing
+    else changes.
 
     Everything is checked before anything changes: paths, links, other spellings
     of existing entries, and paths of this pull that would be one entry here
@@ -185,18 +187,18 @@ def apply_paths(src: Path, board_files: dict[str, str], paths: list[str]) -> dic
     deletions = [rel for rel in paths if rel not in board]
     writes = [rel for rel in paths if rel in board]
     gone = set(deletions)
-    local = mirror_files(src)
+    local = src_files(src)
     for rel in writes:
         target = src / rel
         if target.is_dir():
             rest = sorted(f for f in local if f.startswith(rel + "/") and f not in gone)
             if rest:
-                raise ValueError(f"{rel!r} is a directory in the mirror that still holds {rest[0]!r}; select those files too to replace it with the board's file")
+                raise ValueError(f"{rel!r} is a directory in the project's src/ that still holds {rest[0]!r}; select those files too to replace it with the board's file")
         parts = rel.split("/")
         for k in range(1, len(parts)):
             anc = "/".join(parts[:k])
             if (src / anc).is_file() and anc not in gone:
-                raise ValueError(f"{anc!r} is a file in the mirror; select it too to replace it with the board's directory")
+                raise ValueError(f"{anc!r} is a file in the project's src/; select it too to replace it with the board's directory")
     added, modified, deleted = [], [], []
     for rel in deletions:
         target = src / rel
@@ -280,7 +282,7 @@ def case_alias(src: Path, rel: str) -> str | None:
     return None
 
 
-def safe_mirror_file(src: Path, rel: str) -> Path | None:
+def safe_src_file(src: Path, rel: str) -> Path | None:
     """``src/rel`` if it is a regular file reached without any symlink (file or
     directory) and inside ``src``; otherwise None. ``rel`` comes from the board."""
     parts = [x for x in rel.strip("/").split("/") if x]

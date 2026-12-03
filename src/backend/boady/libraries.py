@@ -1,4 +1,4 @@
-"""Library management on the mirror ``src/`` (never on the board).
+"""Library management on the local ``src/`` (never on the board).
 
 CircuitPython: circup with ``--path <project>/src`` plus ``--cpy-version`` and
 ``--board-id`` taken from ``boot_out.txt`` in the mirror (the board's copy, D49);
@@ -27,7 +27,7 @@ class LibraryError(Exception):
 
 def _check_lib(src: Path) -> None:
     """Refuse library work when src/lib (or anything inside it) is a symbolic link:
-    installing, updating or uninstalling would then write or delete outside the mirror."""
+    installing, updating or uninstalling would then write or delete outside the project."""
     lib = src / "lib"
     if lib.is_symlink():
         raise LibraryError("symlink_in_lib: src/lib is a symbolic link")

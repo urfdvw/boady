@@ -140,7 +140,7 @@ class Mirror:
     def diff(self, src: Path, rel: str, max_chars: int = 200_000) -> str:
         """Unified diff mirror (``a/``, the board) -> local (``b/``)."""
         board = self.read(rel)
-        f = sync.safe_mirror_file(src, rel)
+        f = sync.safe_src_file(src, rel)
         local = f.read_bytes() if f else None
         if board == local:
             return ""

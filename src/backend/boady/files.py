@@ -1,4 +1,4 @@
-"""Mirror file access for the Files tab (path-safe, project root only)."""
+"""Local file access for the Files tab (path-safe, project root only)."""
 
 from __future__ import annotations
 

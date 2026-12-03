@@ -118,8 +118,8 @@ def _read_channel(res: Any) -> dict[str, Any]:
 
 def _src(root: Path) -> Path:
     try:
-        return sync.mirror_src(root)
-    except sync.MirrorPathError as e:
+        return sync.local_src(root)
+    except sync.SrcPathError as e:
         raise HardwareError(str(e)) from e
 
 
@@ -400,8 +400,8 @@ def build_server(ctx: ToolContext, only: set[str] | None = None, check_board: bo
         if info is None or root is None:
             return _err("No project is open.")
         try:
-            out = await libraries.install(info[0], sync.mirror_src(root), list(args.get("names") or []), info[1], board=ctx.board_info())
-        except (libraries.LibraryError, sync.MirrorPathError) as e:
+            out = await libraries.install(info[0], sync.local_src(root), list(args.get("names") or []), info[1], board=ctx.board_info())
+        except (libraries.LibraryError, sync.SrcPathError) as e:
             return _err(str(e))
         await ctx.on_mirror_changed()
         return _ok({"output": out[-4000:]})
@@ -412,8 +412,8 @@ def build_server(ctx: ToolContext, only: set[str] | None = None, check_board: bo
         if info is None or root is None:
             return _err("No project is open.")
         try:
-            return _ok(await libraries.list_installed(info[0], sync.mirror_src(root), board=ctx.board_info()))
-        except (libraries.LibraryError, sync.MirrorPathError) as e:
+            return _ok(await libraries.list_installed(info[0], sync.local_src(root), board=ctx.board_info()))
+        except (libraries.LibraryError, sync.SrcPathError) as e:
             return _err(str(e))
 
     tools = [read_repl, write_repl, read_data, write_data, sync_to_device, refresh_from_device, device_diff_tool, discard_tool, install_library, list_libraries]
