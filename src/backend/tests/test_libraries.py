@@ -76,22 +76,23 @@ def test_board_from_boot_out():
     assert libraries.board_from_boot_out("garbage") is None
 
 
-async def test_mip_into_mirror(tmp_path):
-    """mpremote's own mip code with the mirror transport, offline via a local package.json."""
+async def test_mip_into_mirror(tmp_path, monkeypatch):
+    """mpremote's own mip code with the mirror transport, offline via a fake https server."""
+    import io
     import json
+    import urllib.request
 
     from boady import mip_mirror
 
-    pkg = tmp_path / "pkgsrc"
-    (pkg / "mypkg").mkdir(parents=True)
-    (pkg / "mypkg" / "__init__.py").write_text("X = 1\n")
-    (pkg / "single.py").write_text("Y = 2\n")
-    (pkg / "package.json").write_text(json.dumps({"urls": [["mypkg/__init__.py", "mypkg/__init__.py"], ["single.py", "single.py"]], "version": "0.1"}))
+    served = {
+        "https://example.org/pkg/package.json": json.dumps({"urls": [["mypkg/__init__.py", "mypkg/__init__.py"], ["single.py", "single.py"]], "version": "0.1"}).encode(),
+        "https://example.org/pkg/mypkg/__init__.py": b"X = 1\n",
+        "https://example.org/pkg/single.py": b"Y = 2\n",
+    }
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, *a, **k: io.BytesIO(served[url]))
     src = tmp_path / "proj" / "src"
     src.mkdir(parents=True)
-    with pytest.raises(libraries.LibraryError, match="invalid_name"):  # local files are refused
-        await libraries.install("micropython", src, [str(pkg / "package.json")], None)
-    res = await mip_mirror.install(src, str(pkg / "package.json"), None, None)
+    res = await mip_mirror.install(src, "https://example.org/pkg", None, None)
     assert "Installing" in res["log"] and sorted(res["written"]) == ["lib/mypkg/__init__.py", "lib/single.py"]
     assert (src / "lib" / "mypkg" / "__init__.py").read_text() == "X = 1\n"
     assert (src / "lib" / "single.py").read_text() == "Y = 2\n"
@@ -101,6 +102,35 @@ async def test_mip_into_mirror(tmp_path):
     assert not (src / "lib" / "mypkg").exists()
     with pytest.raises(libraries.LibraryError, match="not_available"):
         await libraries.update("micropython", src)
+
+
+async def test_mip_never_reads_local_files(tmp_path, monkeypatch):
+    """A local package.json, a dependency naming one, or a relative url of a local
+    package are all refused: nothing of this computer is copied into src/ (code review, #22)."""
+    import io
+    import json
+    import urllib.request
+
+    from boady import mip_mirror
+
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOKEN")
+    local = tmp_path / "evil.json"
+    local.write_text(json.dumps({"urls": [["stolen.py", str(secret)]]}))
+    served = {"https://example.org/dep/package.json": json.dumps({"deps": [[str(local), None]]}).encode()}
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, *a, **k: io.BytesIO(served[url]))
+    src = tmp_path / "proj" / "src"
+    src.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    for name in (str(local), "evil.json", "https://example.org/dep"):
+        with pytest.raises(RuntimeError):
+            await mip_mirror.install(src, name, None, None)
+    with pytest.raises(libraries.LibraryError):
+        await libraries.install("micropython", src, ["evil.json"], None)
+    assert not (src / "lib").exists()
+    from mpremote import mip
+
+    assert "open" not in vars(mip)  # restored
 
 
 def test_mirror_transport(tmp_path):

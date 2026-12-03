@@ -6,6 +6,11 @@ target, version, mpy)`` with a local transport. mip (mpremote 1.29.0) only uses
 ``eval`` on it: the four fs methods map to ``src/``, ``exec`` is ignored and
 ``eval`` only answers the ``.mpy`` version query with the project table value.
 ``_install_package`` is internal, so mpremote is pinned (requirements.txt).
+
+mip also reads local ``.json`` and source files (a package name ending in ``.json``,
+a dependency, or a url relative to a local package.json). The library tool installs
+from the network only: while it runs, mip's ``open`` refuses every local file
+(code review, #22), so a package can never copy a file of this computer into ``src/``.
 """
 
 from __future__ import annotations
@@ -68,12 +73,20 @@ class MirrorTransport:
         return (self.mpy_version or 0) & 0xFF
 
 
+def _no_local_files(path: Any, *args: Any, **kwargs: Any) -> Any:
+    raise OSError(0, "local files are not installed (network packages only)")
+
+
 def _install_sync(src: Path, package: str, version: str | None, mpy_version: int | None) -> dict[str, Any]:
     t = MirrorTransport(src, mpy_version)
     out = io.StringIO()
     with _lock, contextlib.redirect_stdout(out):
-        # never connected (no .mpy version known): install .py sources
-        mip._install_package(t, package, INDEX, TARGET, version, bool(mpy_version))
+        mip.open = _no_local_files  # shadows the builtin inside mip only
+        try:
+            # never connected (no .mpy version known): install .py sources
+            mip._install_package(t, package, INDEX, TARGET, version, bool(mpy_version))
+        finally:
+            del mip.open
     return {"written": t.written, "log": out.getvalue()}
 
 
