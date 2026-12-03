@@ -197,10 +197,46 @@ def _bad_target(root: Path, a: str) -> bool:
 # name that is not a remote (git then takes it as a path) would let git run the hooks
 # and config of a repository planted in the project. Other positionals are refspecs.
 GIT_REPO_FIRST = {"push", "fetch", "pull"}
-# options of push / fetch / pull that take a separate value (so it is not the repository)
-GIT_VALUE_OPTS = {"-o", "--push-option", "--server-option", "--repo", "--depth", "--deepen", "--shallow-since",
-                  "--shallow-exclude", "-j", "--jobs", "--negotiation-tip", "--refmap", "--filter",
-                  "-s", "--strategy", "-X", "--strategy-option", "--submodule-prefix", "--recurse-submodules-default"}
+# The options of push / fetch / pull (git 2.43 ``git <sub> -h``), to find the repository
+# argument as git does. git accepts any unambiguous abbreviation of a long option, which
+# would shift the arguments (``--rep=x``, ``--refm main:x <repo>``), so only the exact
+# names (and ``--no-<name>``) are accepted, and any other option is refused (code review #50).
+# Long options: "v" takes the next argument as its value unless given as ``--x=v``,
+# "o" takes a value only as ``--x=v``, "f" takes none.
+_FETCH_COMMON = {
+    "verbose": "f", "quiet": "f", "progress": "f", "all": "f", "append": "f", "force": "f", "tags": "f",
+    "prune": "f", "dry-run": "f", "keep": "f", "unshallow": "f", "update-shallow": "f", "ipv4": "f", "ipv6": "f",
+    "show-forced-updates": "f", "set-upstream": "f", "recurse-submodules": "o", "upload-pack": "v", "depth": "v",
+    "shallow-since": "v", "shallow-exclude": "v", "deepen": "v", "refmap": "v", "server-option": "v",
+    "negotiation-tip": "v",
+}
+GIT_REMOTE_LONG = {
+    "push": {
+        "verbose": "f", "quiet": "f", "repo": "v", "all": "f", "branches": "f", "mirror": "f", "delete": "f",
+        "tags": "f", "dry-run": "f", "porcelain": "f", "force": "f", "force-with-lease": "o", "force-if-includes": "f",
+        "recurse-submodules": "v", "thin": "f", "receive-pack": "v", "exec": "v", "set-upstream": "f",
+        "progress": "f", "prune": "f", "verify": "f", "follow-tags": "f", "signed": "o", "atomic": "f",
+        "push-option": "v", "ipv4": "f", "ipv6": "f",
+    },
+    "fetch": {
+        **_FETCH_COMMON, "atomic": "f", "multiple": "f", "jobs": "v", "prefetch": "f", "prune-tags": "f",
+        "porcelain": "f", "write-fetch-head": "f", "update-head-ok": "f", "refetch": "f", "negotiate-only": "f",
+        "filter": "v", "auto-maintenance": "f", "auto-gc": "f", "write-commit-graph": "f", "stdin": "f",
+    },
+    "pull": {
+        **_FETCH_COMMON, "rebase": "o", "stat": "f", "log": "o", "signoff": "o", "squash": "f", "commit": "f",
+        "edit": "f", "cleanup": "v", "ff": "f", "ff-only": "f", "verify": "f", "verify-signatures": "f",
+        "autostash": "f", "strategy": "v", "strategy-option": "v", "gpg-sign": "o",
+        "allow-unrelated-histories": "f", "jobs": "o",
+    },
+}
+# Short options: letters taking the next argument as value (unless attached), letters
+# taking a value only attached (the rest of the cluster), and the others.
+GIT_REMOTE_SHORT = {
+    "push": ("o", "", "vqdnfu46"),
+    "fetch": ("jo", "", "vqafmtnpPku46"),
+    "pull": ("sXo", "rSj", "vqnaftpk46"),
+}
 NET_SCHEMES = ("https://", "http://", "ssh://", "git://", "git+ssh://", "ssh+git://")
 _SCP = re.compile(r"^(?:[A-Za-z0-9._~-]+@)?[A-Za-z0-9][A-Za-z0-9.-]+:(?!:)")  # host:path (ssh)
 
@@ -245,13 +281,68 @@ def _positionals(args: list[str], value_opts: set[str]) -> tuple[list[str], list
     return pos, repos
 
 
+def _remote_args(sub: str, args: list[str]) -> tuple[list[str], list[str]] | None:
+    """(positionals, values of --repo) of push / fetch / pull as git parses them, or None
+    for an option that is not one of theirs (an abbreviation included)."""
+    long, (short_next, short_attached, short_flags) = GIT_REMOTE_LONG[sub], GIT_REMOTE_SHORT[sub]
+    pos: list[str] = []
+    repos: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--":
+            pos.extend(args[i:])
+            break
+        if a.startswith("--"):
+            name, eq, value = a[2:].partition("=")
+            if name.startswith("no-") and name[3:] in long and not eq:
+                continue
+            kind = long.get(name)
+            if kind is None or (kind == "f" and eq):
+                return None
+            if kind == "v" and not eq:
+                if i >= len(args):
+                    return None
+                value = args[i]
+                i += 1
+            if name == "repo":
+                repos.append(value)
+            continue
+        if a.startswith("-") and len(a) > 1:
+            for k, ch in enumerate(a[1:], 1):
+                if ch in short_next:
+                    if k == len(a) - 1:  # the value is the next argument
+                        if i >= len(args):
+                            return None
+                        i += 1
+                    break
+                if ch in short_attached:
+                    break
+                if ch not in short_flags:
+                    return None
+            continue
+        pos.append(a)
+    return pos, repos
+
+
 def _local_repo_arg(root: Path, sub: str, argv: list[str]) -> bool:
-    """True if the command names a repository that is not a configured remote or a network URL."""
+    """True if the command names a repository that is not a configured remote or a network
+    URL, or that git might not parse as boady does."""
     if sub in GIT_REPO_FIRST:
-        pos, repos = _positionals(argv, GIT_VALUE_OPTS)
+        parsed = _remote_args(sub, argv)
+        if parsed is None:
+            return True
+        pos, repos = parsed
         named = repos + pos[:1]
         remotes = _remotes(root)
-        return any(not (r in remotes or _network_url(r)) for r in named)
+        for r in named:
+            if _network_url(r):
+                continue
+            # a remote's name that is also a path in the project: refused all the same
+            if r not in remotes or os.path.lexists(root / r):
+                return True
+        return False
     if sub == "remote" and argv:
         verb, rest = argv[0], argv[1:]
         if verb == "add":

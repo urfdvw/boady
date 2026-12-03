@@ -216,6 +216,40 @@ def test_nested_repositories_and_local_remotes_are_refused(tmp_path):
     assert hard_block("Write", {"file_path": "src/my.github/x.py"}, root) is None
 
 
+def test_remote_commands_parse_options_exactly(tmp_path):
+    """Code review #50: an abbreviated option (git accepts any unambiguous one) or an option
+    whose value boady misjudged shifted the repository argument past the check."""
+    root = tmp_path / "proj"
+    (root / ".git").mkdir(parents=True)
+    (root / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/x/y.git\n')
+    (root / "src").mkdir()
+    (root / "src" / "notes").write_text("gitdir: /elsewhere/.git\n")
+    for cmd in (
+        "git push --rep=src/notes --all",
+        "git push --rep src/notes --all",
+        "git fetch --refm main:x src/notes master:refs/heads/stolen",
+        "git fetch --shallow-exc origin src/notes",
+        "git pull -j src/notes",  # pull's -j takes its value only attached
+        "git pull -rj src/notes",
+        "git push --no-repo=x src/notes",
+        "git push --all=x src/notes",
+        "git fetch -Z src/notes",
+        "git push --repo",
+    ):
+        assert hard_block("Bash", {"command": cmd}, root), cmd
+    (root / "origin").mkdir()  # a remote's name that is also a path in the project
+    assert hard_block("Bash", {"command": "git fetch origin"}, root)
+    (root / "origin").rmdir()
+    for cmd in (
+        "git push --no-verify origin main", "git push --force-with-lease origin main", "git push --force-with-lease=main:abc origin main",
+        "git push -uf origin main", "git push -o ci.skip origin main", "git push --repo=origin", "git push --tags --follow-tags",
+        "git fetch --depth 1 origin", "git fetch -j4 origin", "git fetch -j 4 origin", "git fetch --prune --no-tags origin",
+        "git pull --rebase origin main", "git pull -r origin main", "git pull -j4 origin", "git pull -s ort origin",
+        "git pull -Xours origin main", "git pull --no-rebase --ff-only", "git push -- origin main",
+    ):
+        assert hard_block("Bash", {"command": cmd}, root) is None, cmd
+
+
 def test_the_agent_env_refuses_the_file_transport(tmp_path):
     """Code review #34: the second guard against local repositories is in the agent's env."""
     from boady.agent import claude_env
