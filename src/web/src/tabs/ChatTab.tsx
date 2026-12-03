@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight, Send, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Backend, ChatItem } from "../backend";
+import type { Backend, ChatItem, PermissionLevel } from "../backend";
 import { translateNotice, useI18n } from "../i18n";
 
 function Text({ text }: { text: string }) {
@@ -59,23 +59,26 @@ function ToolCard({ use, result, root }: { use: Extract<ChatItem, { kind: "tool_
 function PermissionCard({ item, backend }: { item: Extract<ChatItem, { kind: "permission" }>; backend: Backend }) {
   const { t } = useI18n();
   const pending = item.status === "pending" && backend.pending.has(item.request_id);
-  let body;
-  if (item.perm_kind === "confirm") {
-    body = (
+  // D50: the only approval left is the agent saving to the board (write-protect level)
+  const tool = (item.tool || "").replace(/^mcp__boady__/, "");
+  const paths: string[] | null = Array.isArray(item.input?.paths) ? item.input.paths : null;
+  const body =
+    tool === "sync_to_device" ? (
       <>
-        <div>{t(`chat.confirm.${item.what}` as any)}</div>
-        {Array.isArray(item.detail?.files) && (
+        <div>
+          <b>{t("chat.permSave")}</b>
+        </div>
+        {paths ? (
           <ul className="files-list">
-            {item.detail.files.map((f: string) => (
+            {paths.map((f) => (
               <li key={f}>{f}</li>
             ))}
           </ul>
+        ) : (
+          <div className="muted">{t("chat.permSaveAll")}</div>
         )}
       </>
-    );
-  } else {
-    const tool = (item.tool || "").replace(/^mcp__boady__/, "");
-    body = (
+    ) : (
       <>
         <div>
           <b>{t("chat.permTitle", { tool })}</b>
@@ -83,7 +86,6 @@ function PermissionCard({ item, backend }: { item: Extract<ChatItem, { kind: "pe
         <pre className="code">{JSON.stringify(item.input, null, 2)}</pre>
       </>
     );
-  }
   return (
     <div className={`card perm ${item.status}`}>
       <div className="card-body">{body}</div>
@@ -130,7 +132,9 @@ export function ChatTab({ backend }: { backend: Backend }) {
     setDraft("");
   };
 
-  const device = !st?.device.attached ? t("common.notConnected") : st.device.usb?.emulator ? t("emu.label") : t("common.connected");
+  const device = !st?.device.attached ? t("common.notConnected") : st.device.virtual ? t("board.virtual") : t("common.connected");
+  const level = st?.project?.permission_level ?? "write_protect";
+  const setLevel = (l: PermissionLevel) => backend.action("project.set_permission", { level: l }).catch(() => {});
 
   return (
     <div className="tab-page chat">
@@ -138,6 +142,22 @@ export function ChatTab({ backend }: { backend: Backend }) {
         <b>{st?.project?.name ?? t("chat.noProject")}</b>
         <span className={`dot ${st?.device.attached ? "on" : ""}`} />
         <span className="muted">{t("chat.device", { status: device })}</span>
+        {st?.project && (
+          <div className="perm-switch" role="radiogroup" aria-label={t("perm.title")}>
+            {(["write_protect", "auto"] as PermissionLevel[]).map((l) => (
+              <button
+                key={l}
+                role="radio"
+                aria-checked={level === l}
+                className={`btn small ${level === l ? "primary" : ""}`}
+                title={t(`perm.${l}.help` as any)}
+                onClick={() => level !== l && setLevel(l)}
+              >
+                {t(`perm.${l}` as any)}
+              </button>
+            ))}
+          </div>
+        )}
       </header>
       <div className="messages" ref={listRef}>
         {items.length === 0 && !backend.partial && <div className="empty">{t("chat.empty")}</div>}

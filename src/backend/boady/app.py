@@ -781,9 +781,9 @@ class App:
         return paths
 
     async def _after_file_change(self) -> None:
-        if self.watcher:
-            await self.watcher.poll()  # the page learns about its own write at once
-        else:
+        # the page learns about its own change at once; a state goes out even when the
+        # scan sees no net change (a file made and removed between two scans)
+        if not (self.watcher and await self.watcher.poll()):
             await self.push_state()
 
     async def _generate_message(self, stat: str, diff: str) -> str:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,8 @@ from .hardware import HardwareBridge, HardwareError
 from .mirror import Mirror, ignored
 
 _CTRL = re.compile(r"\\x0([1-4])")
+
+log = logging.getLogger("boady.tools")
 
 
 _TRAILING_ENTER = re.compile(r"(?:\\r|\\n)+$")
@@ -172,6 +175,7 @@ async def refresh_mirror(ctx: ToolContext) -> dict[str, Any]:
     known = m.files() if m.meta().get("board_uid") == ctx.bridge.device.uid else {}
     res = await ctx.bridge.request("fs.read_all", {"known": known}, timeout=300) or {}
     still()
+    log.debug("fs.read_all: read %s, same %s (known %s)", sorted((res.get("files") or {}).keys()), res.get("same"), sorted(known))
     board: dict[str, bytes] = {}
     for rel, b64 in (res.get("files") or {}).items():
         rel = rel.strip("/")

@@ -43,7 +43,7 @@ const BLINK = {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 for (const runtime of ["micropython", "circuitpython"] as const) {
-  describe(`test project blink: ${runtime}`, () => {
+  describe(`virtual board blink: ${runtime}`, () => {
     const cleanup: (() => void | Promise<void>)[] = [];
     afterAll(async () => {
       for (const c of cleanup.reverse()) await c();
@@ -54,12 +54,12 @@ for (const runtime of ["micropython", "circuitpython"] as const) {
       const host = new InProcessHost(pico);
       pico.start();
       await host.ready();
-      const link = new EmulatorLink(host, { runtime, firmware: runtime, project: "blink" });
+      const link = new EmulatorLink(host, { runtime, firmware: runtime, board: "vb-blink" });
       cleanup.push(() => link.close());
       const dm = new DeviceManager();
-      const state = { project: { id: "blink", type: runtime, board: "rp2040js" }, device: { uid: null, channel: null }, serial: { lock: { repl: null, data: null } } };
+      const state = { project: { id: "blink", type: runtime }, device: { uid: null, channel: null }, serial: { lock: { repl: null, data: null } } };
       dm.bind({ send: () => {}, state: () => state as any });
-      await dm.connectEmulator(link);
+      await dm.connectEmulator(link, { id: "vb-blink", name: "blink", uid: "0707070707070707", runtime, version: "known", mpy: 6 });
 
       const el = document.createElement("div");
       document.body.appendChild(el);

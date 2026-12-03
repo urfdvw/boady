@@ -110,16 +110,16 @@ for (const runtime of ["micropython", "circuitpython"] as const) {
       dm = new DeviceManager();
       state = { project: { type: runtime }, device: { uid: null, channel: null }, serial: { lock: { repl: null, data: null } } };
       dm.bind({ send: (m) => sent.push(m), state: () => state });
-      await dm.connectEmulator(link);
+      await dm.connectEmulator(link, { id: "vb-test", name: "test", uid: "DE6118804B2E3C2F", runtime, version: "known", mpy: 6 });
     }, 90000);
 
     afterAll(async () => {
       await link?.close();
     });
 
-    it("announces itself as an emulator, without MSC", () => {
+    it("announces itself as a virtual board with its known data, without MSC", () => {
       const att = sent.find((m) => m.type === "device.attached");
-      expect(att.usb.emulator).toEqual({ runtime, firmware: runtime });
+      expect(att.virtual).toEqual({ id: "vb-test", uid: "DE6118804B2E3C2F", runtime, version: "known", mpy: 6 });
       expect(att.ports).toEqual(["repl"]);
     });
 
@@ -200,14 +200,20 @@ for (const runtime of ["micropython", "circuitpython"] as const) {
       }, 60000);
     }
 
-    it("syncs files both ways through the raw REPL", async () => {
+    if (runtime === "circuitpython") {
+      it("connect flow: the filesystem is read-only for code, the runtime switch exists (D51)", async () => {
+        expect(await dm.checkFs()).toEqual({ readonly: true, canSwitch: true });
+      }, 60000);
+    }
+
+    it("reads and saves files through the raw REPL", async () => {
       const bin = new Uint8Array(700).map((_, i) => (i * 37) & 0xff);
       const files: Record<string, Uint8Array> = {
         [runtime === "circuitpython" ? "code.py" : "main.py"]: utf8("print('synced by boady')\n"),
         "lib/helper.py": utf8("X = 1\n"),
         "data/blob.bin": bin,
       };
-      // like boady: pull first (the mirror starts as the board's content), then add files
+      // like boady: read the board into the mirror first, then save files to it
       const first = await dm.handle("fs.read_all", {}, signal());
       if (runtime === "circuitpython") expect(fromUtf8(fromBase64(first.files["boot_out.txt"]))).toContain("UID:DE6118804B2E3C2F");
       const manifest: Record<string, string> = {};
@@ -215,16 +221,14 @@ for (const runtime of ["micropython", "circuitpython"] as const) {
       for (const [p, d] of Object.entries(files)) manifest[p] = await sha256hex(d);
       const at = stream().length;
 
-      const plan = await dm.handle("fs.plan", { manifest }, signal());
-      expect(plan.need.sort()).toEqual(Object.keys(files).sort());
-      expect(plan.delete).toEqual([]);
       const enc = Object.fromEntries(Object.entries(files).map(([p, d]) => [p, toBase64(d)]));
-      const res = await dm.handle("fs.apply", { files: enc, delete: plan.delete }, signal());
+      const res = await dm.handle("fs.apply", { files: enc, delete: [] }, signal());
       expect(res.written.sort()).toEqual(Object.keys(files).sort());
       expect(res.channel).toBe("serial");
       expect(res.restarted).toBe(runtime === "circuitpython");
 
       // the backend sees sync markers, never raw REPL protocol bytes
+      await sleep(100); // serial data reaches the backend in 30 ms batches
       const during = stream().slice(at);
       expect(during).toContain("[boady: syncing files…]");
       expect(during).toContain("[boady: sync finished]");
@@ -232,11 +236,7 @@ for (const runtime of ["micropython", "circuitpython"] as const) {
 
       if (runtime === "circuitpython") await waitFor("synced by boady", at, 60000); // soft reload ran code.py
 
-      // now the board equals the mirror: nothing to do
-      const again = await dm.handle("fs.plan", { manifest }, signal());
-      expect(again.need).toEqual([]);
-
-      // compare_with_device: files whose hash the backend already knows are not transferred
+      // refresh: files whose hash the backend already knows are not transferred
       const known = { ...manifest, "lib/helper.py": "0".repeat(64) };
       const cmp = await dm.handle("fs.read_all", { known }, signal());
       if (runtime === "micropython") {
@@ -256,9 +256,7 @@ for (const runtime of ["micropython", "circuitpython"] as const) {
 
       // delete: extra board files go, emptied directories are pruned
       delete manifest["data/blob.bin"];
-      const p3 = await dm.handle("fs.plan", { manifest }, signal());
-      expect(p3.delete).toContain("data/blob.bin");
-      await dm.handle("fs.apply", { files: {}, delete: p3.delete }, signal());
+      await dm.handle("fs.apply", { files: {}, delete: ["data/blob.bin"] }, signal());
       const after = await dm.handle("fs.read_all", {}, signal());
       expect(Object.keys(after.files)).not.toContain("data/blob.bin");
       expect(Object.keys(after.files).some((p) => p.startsWith("data/"))).toBe(false);

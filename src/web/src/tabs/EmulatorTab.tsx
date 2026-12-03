@@ -1,6 +1,6 @@
 /**
  * Emulator tab (D42): the emulated Pico with a virtual LED (live level) and a
- * button (outside input) on every exposed GPIO. Only shown for test projects.
+ * button (outside input) on every exposed GPIO. Shown while a virtual board is connected (D52).
  */
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -46,14 +46,14 @@ const BTN_X = { left: -122, right: W + 122 };
 const BTN_W = 30;
 const BTN_H = 17;
 
-export function EmulatorTab({ backend, hw }: { backend: Backend; hw: DeviceManager | null }) {
+export function EmulatorTab({ hw }: { backend: Backend; hw: DeviceManager | null }) {
   const { t } = useI18n();
   const dm = useDevice(hw);
   const pins: EmulatorPins | null = dm?.emulatorPins ?? null;
   const subscribe = useMemo(() => (pins ? (fn: () => void) => pins.subscribe(fn) : noSubscribe), [pins]);
   const state = useSyncExternalStore(subscribe, () => pins?.pins ?? NO_PINS);
-  const projectId = backend.state?.project?.id;
-  const [saved, setSaved] = useState<SavedParts>(() => loadParts(projectId));
+  const boardId = hw?.emulated?.board;
+  const [saved, setSaved] = useState<SavedParts>(() => loadParts(boardId));
   const [, rerender] = useState(0);
   // push buttons held right now (not state: pointerup can come before the next render)
   const pinsRef = useRef(pins);
@@ -76,11 +76,11 @@ export function EmulatorTab({ backend, hw }: { backend: Backend; hw: DeviceManag
   const [view, setView] = useState<View>({ scale: 1, x: 0, y: 0 });
   const viewport = useRef<HTMLDivElement>(null);
 
-  useEffect(() => setSaved(loadParts(projectId)), [projectId]);
+  useEffect(() => setSaved(loadParts(boardId)), [boardId]);
 
   const update = (next: SavedParts) => {
     setSaved(next);
-    storeParts(projectId, next);
+    storeParts(boardId, next);
   };
 
   // switches saved as on are applied by the emulator itself when it starts (browser.ts)

@@ -388,6 +388,16 @@ async def test_file_create_delete_rename(env):
     changed = await ws.wait(lambda m: m["type"] == "files.changed")
     assert changed["project"] == pid and changed["paths"]
 
+    # made outside the app and deleted in it between two watcher scans: no net change for
+    # the watcher, but the page still gets a state (its tree may show the file)
+    await app.watcher.stop()
+    await app.watcher.poll()
+    (root / "src/flash.py").write_text("x")
+    ws.inbox = []
+    assert (await ws.action("file.delete", {"path": "src/flash.py"}, "fd"))["ok"]
+    st = await ws.wait(lambda m: m["type"] == "state")
+    assert all(e["path"] != "src/flash.py" for e in st["tree"])
+
 
 async def test_delete_project(env):
     app, client = env

@@ -70,7 +70,7 @@ export const driveOf = (p: PinParts, active: boolean): boolean | null => (active
 
 export const bit = (mask: number, i: number): boolean => ((mask >>> i) & 1) === 1;
 
-/** Options of all pins of a project; anything unreadable falls back to the defaults. */
+/** Options of all pins of a virtual board; anything unreadable falls back to the defaults. */
 export function readParts(raw: unknown): Record<number, PinParts> {
   const out: Record<number, PinParts> = {};
   if (!raw || typeof raw !== "object") return out;
@@ -89,7 +89,7 @@ export function readParts(raw: unknown): Record<number, PinParts> {
 
 export const partsOf = (all: Record<number, PinParts>, gpio: number): PinParts => all[gpio] ?? DEFAULT_PARTS;
 
-// ---- saved per project (a viewer convenience: localStorage) ----
+// ---- saved per virtual board (a viewer convenience: localStorage, D52) ----
 
 /** Pin options and the switches that are on. */
 export interface SavedParts {
@@ -101,9 +101,10 @@ export interface SavedParts {
 export interface KeyValue {
   getItem(k: string): string | null;
   setItem(k: string, v: string): void;
+  removeItem?(k: string): void;
 }
 
-const partsKey = (projectId: string) => `boady.emulatorParts.${projectId}`;
+const partsKey = (boardId: string) => `boady.emulatorParts.${boardId}`;
 
 export function browserStorage(): KeyValue | null {
   try {
@@ -113,10 +114,10 @@ export function browserStorage(): KeyValue | null {
   }
 }
 
-export function loadParts(projectId: string | undefined, kv: KeyValue | null = browserStorage()): SavedParts {
-  if (!projectId || !kv) return { parts: {}, on: [] };
+export function loadParts(boardId: string | undefined, kv: KeyValue | null = browserStorage()): SavedParts {
+  if (!boardId || !kv) return { parts: {}, on: [] };
   try {
-    const raw = JSON.parse(kv.getItem(partsKey(projectId)) || "null");
+    const raw = JSON.parse(kv.getItem(partsKey(boardId)) || "null");
     const parts = readParts(raw?.parts);
     const on = Array.isArray(raw?.on) ? raw.on.filter((g: unknown) => typeof g === "number" && parts[g]?.button === "toggle") : [];
     return { parts, on };
@@ -125,12 +126,20 @@ export function loadParts(projectId: string | undefined, kv: KeyValue | null = b
   }
 }
 
-export function storeParts(projectId: string | undefined, s: SavedParts, kv: KeyValue | null = browserStorage()): void {
-  if (!projectId || !kv) return;
+export function storeParts(boardId: string | undefined, s: SavedParts, kv: KeyValue | null = browserStorage()): void {
+  if (!boardId || !kv) return;
   try {
-    kv.setItem(partsKey(projectId), JSON.stringify(s));
+    kv.setItem(partsKey(boardId), JSON.stringify(s));
   } catch {
     /* storage unavailable: options last until reload */
+  }
+}
+
+export function removeParts(boardId: string, kv: KeyValue | null = browserStorage()): void {
+  try {
+    kv?.removeItem?.(partsKey(boardId));
+  } catch {
+    /* ignore */
   }
 }
 

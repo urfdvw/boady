@@ -13,11 +13,11 @@ if (m) {
   history.replaceState(null, "", location.pathname + location.search);
 }
 
-// DeviceManager also runs without Web Serial: then only the testing-only emulator is available.
+// DeviceManager also runs without Web Serial: then only virtual boards are available.
+// It starts (hw.init) once the user is logged in to Claude (App, D51).
 const hw = new DeviceManager();
 const backend = new Backend(new WebSocketConnection(defaultWsUrl()), hw, loadToken());
 backend.start();
-hw.init().catch((e) => console.warn("hardware init failed", e));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

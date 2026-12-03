@@ -1,16 +1,19 @@
 /**
- * Browser start-up of the emulator: one virtual Pico per test project (D40),
- * its flash (firmware + files) and UID kept in IndexedDB across reloads.
+ * Virtual boards (D52): emulated Raspberry Pi Picos made outside any project, each
+ * with its own machine ID (flash unique ID), firmware and filesystem, kept in
+ * this browser's IndexedDB. A virtual board is never identified: its runtime,
+ * version and .mpy version are known since it was made.
  */
 import { EmulatorLink, type PicoHost } from "./link";
-import { loadParts, savedDrives, type KeyValue, browserStorage } from "./parts";
+import { loadParts, removeParts, savedDrives, type KeyValue, browserStorage } from "./parts";
 import { FLASH_SIZE, randomUid, type PinState } from "./pico";
 
 export type Runtime = "circuitpython" | "micropython";
 
-export const FIRMWARE: Record<Runtime, { file: string; label: string }> = {
-  micropython: { file: "micropython-rpi_pico-1.29.0.uf2", label: "MicroPython 1.29.0" },
-  circuitpython: { file: "circuitpython-raspberry_pi_pico-10.3.2.uf2", label: "CircuitPython 10.3.2" },
+/** Built-in firmware (public/emulator/SOURCE.md); version and .mpy version are fixed with the file. */
+export const FIRMWARE: Record<Runtime, { file: string; label: string; version: string; mpy: number }> = {
+  micropython: { file: "micropython-rpi_pico-1.29.0.uf2", label: "MicroPython 1.29.0", version: "1.29.0", mpy: 6 },
+  circuitpython: { file: "circuitpython-raspberry_pi_pico-10.3.2.uf2", label: "CircuitPython 10.3.2", version: "10.3.2", mpy: 6 },
 };
 
 /** The part of a Worker that WorkerHost uses (a real Worker, or a fake in tests). */
@@ -109,70 +112,143 @@ function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> 
   );
 }
 
-/** A UF2 starts with its block magic; anything else (an error page, a truncated file) is refused. */
+export const RP2040_FAMILY = 0xe48bff56;
+
+/**
+ * A UF2 starts with its block magic; anything else (an error page, a truncated file) is
+ * refused, and so is a UF2 for another chip (its family ID, when the block names one).
+ */
 export function checkFirmware(bytes: Uint8Array, name: string): Uint8Array {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 512 || bytes.length % 512 !== 0 || v.getUint32(0, true) !== 0x0a324655 || v.getUint32(4, true) !== 0x9e5d5157) {
-    throw new Error(`emulator_failed: ${name} is not a UF2 firmware image`);
+    throw new Error(`not_uf2: ${name} is not a UF2 firmware image`);
+  }
+  const flags = v.getUint32(8, true);
+  if (flags & 0x2000 && v.getUint32(28, true) !== RP2040_FAMILY) {
+    throw new Error(`not_rp2040: ${name} is not firmware for the RP2040 (Raspberry Pi Pico)`);
   }
   return bytes;
 }
 
-// ---- IndexedDB: { flash, uid } per runtime ----
-const DB = "boady-emulator";
-const STORE = "boards";
+/** .mpy version of a firmware version (MicroPython 1.20+ and CircuitPython 9+: 6; older: 5). */
+export function mpyFor(runtime: Runtime, version: string): number | null {
+  const m = /^(\d+)\.(\d+)/.exec(version);
+  if (!m) return null;
+  const [maj, min] = [Number(m[1]), Number(m[2])];
+  if (runtime === "micropython") return maj > 1 || min >= 20 ? 6 : min >= 12 ? 5 : null;
+  return maj >= 9 ? 6 : maj >= 7 ? 5 : null;
+}
+
+// ---- IndexedDB: the list of virtual boards, their flash and uploaded firmware ----
+const DB = "boady-virtual-boards";
+const STORES = ["boards", "flash", "firmware"] as const;
+type StoreName = (typeof STORES)[number];
 
 function db(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
     const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onupgradeneeded = () => {
+      for (const s of STORES) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s);
+    };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   });
 }
 
-async function idb<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function idb<T>(store: StoreName, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const d = await db();
   return new Promise((res, rej) => {
-    const req = fn(d.transaction(STORE, mode).objectStore(STORE));
+    const req = fn(d.transaction(store, mode).objectStore(store));
     req.onsuccess = () => res(req.result);
     req.onerror = () => rej(req.error);
   });
 }
 
-export interface Saved {
-  flash: Uint8Array | null;
-  uid: Uint8Array;
+export interface VirtualBoard {
+  id: string;
+  name: string;
+  runtime: Runtime;
+  /** built-in firmware, or a UF2 the user uploaded (kept in the "firmware" store) */
+  firmware: "builtin" | "uf2";
+  firmwareLabel: string;
+  /** machine ID: the 8-byte flash unique ID, upper-case hex (the board's UID) */
+  uid: string;
+  /** firmware version and .mpy version; null for an uploaded UF2 until its first start */
+  version: string | null;
+  mpy: number | null;
+  created: number;
 }
 
-/** Storage key of a project's virtual board. */
-const key = (projectId: string) => `project:${projectId}`;
+export const toHex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("").toUpperCase();
+export const fromHex = (h: string): Uint8Array => Uint8Array.from(h.match(/../g) ?? [], (x) => parseInt(x, 16));
+
+export async function listBoards(): Promise<VirtualBoard[]> {
+  const all = await idb<VirtualBoard[]>("boards", "readonly", (s) => s.getAll() as IDBRequest<VirtualBoard[]>);
+  return all.sort((a, b) => a.created - b.created);
+}
+
+export async function getBoard(id: string): Promise<VirtualBoard | undefined> {
+  return idb<VirtualBoard | undefined>("boards", "readonly", (s) => s.get(id));
+}
+
+export async function putBoard(b: VirtualBoard): Promise<void> {
+  await idb("boards", "readwrite", (s) => s.put(b, b.id));
+}
+
+export interface NewBoard {
+  name: string;
+  runtime: Runtime;
+  /** an uploaded UF2; omitted: the built-in firmware of ``runtime`` */
+  uf2?: { bytes: Uint8Array; name: string };
+}
+
+/** Make a virtual board: a new machine ID; the firmware is flashed at its first start. */
+export async function createBoard(n: NewBoard): Promise<VirtualBoard> {
+  const name = n.name.trim();
+  if (!name) throw new Error("invalid_board_name");
+  if (n.uf2) checkFirmware(n.uf2.bytes, n.uf2.name);
+  const fw = FIRMWARE[n.runtime];
+  const b: VirtualBoard = {
+    id: `vb-${toHex(randomUid()).slice(0, 12).toLowerCase()}`,
+    name,
+    runtime: n.runtime,
+    firmware: n.uf2 ? "uf2" : "builtin",
+    firmwareLabel: n.uf2 ? n.uf2.name : fw.label,
+    uid: toHex(randomUid()),
+    version: n.uf2 ? null : fw.version,
+    mpy: n.uf2 ? null : fw.mpy,
+    created: Date.now(),
+  };
+  if (n.uf2) await idb("firmware", "readwrite", (s) => s.put(n.uf2!.bytes, b.id));
+  await putBoard(b);
+  return b;
+}
+
+/** Delete a virtual board with its files, uploaded firmware and Emulator-tab settings. */
+export async function deleteBoard(id: string, kv: KeyValue | null = browserStorage()): Promise<void> {
+  for (const s of STORES) await idb(s, "readwrite", (st) => st.delete(id));
+  removeParts(id, kv);
+}
 
 /** Exported for tests. */
-export async function load(projectId: string): Promise<Saved | undefined> {
+export async function loadFlash(id: string): Promise<Uint8Array | undefined> {
   try {
-    return await idb<Saved | undefined>("readonly", (s) => s.get(key(projectId)));
+    return await idb<Uint8Array | undefined>("flash", "readonly", (s) => s.get(id));
   } catch {
     return undefined;
   }
 }
 
 /** Exported for tests. */
-export async function store(projectId: string, saved: Saved): Promise<void> {
+export async function saveFlash(id: string, flash: Uint8Array): Promise<void> {
   try {
-    await idb("readwrite", (s) => s.put(saved, key(projectId)));
+    await idb("flash", "readwrite", (s) => s.put(flash, id));
   } catch {
-    /* storage unavailable: the emulator starts fresh next time */
+    /* storage unavailable: the board starts from its last saved image next time */
   }
 }
 
-/** Forget the emulator's files (its UID is kept, so it stays bound to its project). */
-export async function resetEmulatorStorage(projectId: string): Promise<void> {
-  const saved = await load(projectId);
-  if (saved) await store(projectId, { flash: null, uid: saved.uid });
-}
-
-/** What startEmulator needs from the browser (replaced in tests). */
+/** What startBoard needs from the browser (replaced in tests). */
 export interface EmulatorEnv {
   fetch(url: string): Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>;
   worker(): WorkerLike;
@@ -185,26 +261,34 @@ const browserEnv = (): EmulatorEnv => ({
   storage: browserStorage(),
 });
 
-/** Start the virtual board of a test project (its own files and UID). */
-export async function startEmulator(projectId: string, rt: Runtime, env: EmulatorEnv = browserEnv()): Promise<EmulatorLink> {
-  const fw = FIRMWARE[rt];
-  const saved = (await load(projectId)) ?? { flash: null, uid: randomUid() };
-  await store(projectId, saved);
-  const res = await env.fetch(`./emulator/firmware/${fw.file}`);
+async function firmwareOf(b: VirtualBoard, env: EmulatorEnv): Promise<Uint8Array> {
+  if (b.firmware === "uf2") {
+    const fw = await idb<Uint8Array | undefined>("firmware", "readonly", (s) => s.get(b.id));
+    if (!fw) throw new Error("emulator_failed: the uploaded firmware of this virtual board is missing");
+    return checkFirmware(fw, b.firmwareLabel);
+  }
+  const file = FIRMWARE[b.runtime].file;
+  const res = await env.fetch(`./emulator/firmware/${file}`);
   if (!res.ok) throw new Error(`emulator_failed: firmware download returned HTTP ${res.status}`);
-  const firmware = checkFirmware(new Uint8Array(await res.arrayBuffer()), fw.file);
+  return checkFirmware(new Uint8Array(await res.arrayBuffer()), file);
+}
+
+/** Start a virtual board: its saved flash (files kept), or its firmware freshly flashed. */
+export async function startBoard(b: VirtualBoard, env: EmulatorEnv = browserEnv()): Promise<EmulatorLink> {
+  const saved = await loadFlash(b.id);
+  const flash = saved && saved.length === FLASH_SIZE ? saved : null;
+  const firmware = await firmwareOf(b, env);
   const worker = env.worker();
   const host = new WorkerHost(worker);
-  const flash = saved.flash && saved.flash.length === FLASH_SIZE ? saved.flash : null;
   // Switches left on in the Emulator tab are part of the start parameters: the worker applies
   // them before the first instruction, whether or not the tab is open (reviews 8 and 9).
-  const inputs = savedDrives(loadParts(projectId, env.storage));
-  worker.postMessage({ type: "start", firmware, flash, uid: saved.uid, inputs });
+  const inputs = savedDrives(loadParts(b.id, env.storage));
+  worker.postMessage({ type: "start", firmware, flash, uid: fromHex(b.uid), inputs });
   try {
     await host.ready();
   } catch (e) {
     host.stop();
     throw e;
   }
-  return new EmulatorLink(host, { runtime: rt, firmware: fw.label, project: projectId }, (f) => store(projectId, { flash: f, uid: saved.uid }));
+  return new EmulatorLink(host, { runtime: b.runtime, firmware: b.firmwareLabel, board: b.id }, (f) => saveFlash(b.id, f));
 }

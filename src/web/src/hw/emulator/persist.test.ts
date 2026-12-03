@@ -27,7 +27,7 @@ describe("emulator persistence while running", () => {
     pico.onData = (b) => (out += fromUtf8(b));
     const host = new InProcessHost(pico);
     const saves: Uint8Array[] = [];
-    const link = new EmulatorLink(host, { runtime: "micropython", firmware: "x", project: "p" }, async (f) => void saves.push(f));
+    const link = new EmulatorLink(host, { runtime: "micropython", firmware: "x", board: "vb-p" }, async (f) => void saves.push(f));
     link.onData = (b) => (out += fromUtf8(b));
     pico.start();
     await host.ready();
@@ -53,7 +53,7 @@ describe("emulator persistence while running", () => {
     let out = "";
     const host = new InProcessHost(pico);
     const savedWhileLooping: boolean[] = [];
-    const link = new EmulatorLink(host, { runtime: "micropython", firmware: "x", project: "p" }, async () => {
+    const link = new EmulatorLink(host, { runtime: "micropython", firmware: "x", board: "vb-p" }, async () => {
       savedWhileLooping.push(!out.includes("LOOPDONE"));
     });
     link.onData = (b) => (out += fromUtf8(b));

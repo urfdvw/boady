@@ -123,7 +123,7 @@ describe("chat state (review 7, coverage)", () => {
     expect((b.items.find((i) => i.id === "perm1") as any).status).toBe("allowed");
     // a new request that is not in the history yet becomes a card
     conn.onMessage({ ...req, request_id: "perm2" });
-    expect((b.items.find((i) => i.id === "perm2") as any).perm_kind).toBe("tool");
+    expect((b.items.find((i) => i.id === "perm2") as any).status).toBe("pending");
   });
 
   it("marks a turn that ended while the chat was hidden", () => {
@@ -181,10 +181,31 @@ describe("project-scoped actions (review 13, finding 1)", () => {
     const { b, conn } = setup();
     conn.onMessage({ type: "state", project: { id: "pA" }, device: {}, serial: { lock: {} } });
     b.action("file.write", { path: "src/x.py", text: "1" });
-    b.action("git.commit", { message: "m" });
+    b.action("git.commit_push", { message: "m" });
+    b.action("board.save", { paths: ["code.py"] });
+    b.action("project.set_permission", { level: "auto" });
     b.action("project.select", { id: "pB" });
     b.action("prefs.set", { language: "en" });
     const sent = conn.sent.filter((m) => m.type === "action").map((m) => [m.action, m.params.project]);
-    expect(sent).toEqual([["file.write", "pA"], ["git.commit", "pA"], ["project.select", undefined], ["prefs.set", undefined]]);
+    expect(sent).toEqual([
+      ["file.write", "pA"],
+      ["git.commit_push", "pA"],
+      ["board.save", "pA"],
+      ["project.set_permission", "pA"],
+      ["project.select", undefined],
+      ["prefs.set", undefined],
+    ]);
+  });
+});
+
+describe("files changed on disk (D49)", () => {
+  it("are passed to the subscribers until they unsubscribe", () => {
+    const { conn, b } = setup();
+    const got: [string[], string][] = [];
+    const off = b.onFilesChanged((paths, project) => got.push([paths, project]));
+    conn.onMessage({ type: "files.changed", project: "pA", paths: ["src/code.py"] });
+    off();
+    conn.onMessage({ type: "files.changed", project: "pA", paths: ["src/other.py"] });
+    expect(got).toEqual([[["src/code.py"], "pA"]]);
   });
 });

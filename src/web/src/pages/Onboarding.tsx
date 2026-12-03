@@ -1,12 +1,11 @@
 import { useState } from "react";
-import type { Backend, ProjectType } from "../backend";
+import type { Backend } from "../backend";
 import { translateError, useI18n } from "../i18n";
 
 export function Onboarding({ backend, onDone }: { backend: Backend; onDone?: () => void }) {
   const { t, lang } = useI18n();
   const st = backend.state;
   const [name, setName] = useState("");
-  const [type, setType] = useState<ProjectType>("circuitpython");
   const [github, setGithub] = useState(false);
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -32,6 +31,10 @@ export function Onboarding({ backend, onDone }: { backend: Backend; onDone?: () 
   };
 
   const when = (ts: number | null) => (ts ? new Date(ts * 1000).toLocaleString(lang) : t("common.never"));
+  // D51: a project is made for, and opened on, the connected board
+  const d = st?.device;
+  const runtime = d?.runtime;
+  const boardLabel = d?.uid ? `${d.virtual ? t("board.virtual") : t("board.real")} · ${runtime ? t(`type.${runtime}` as any) : "?"} ${d.version ?? ""} · ${d.uid}` : t("common.notConnected");
 
   return (
     <div className="onboarding">
@@ -53,6 +56,7 @@ export function Onboarding({ backend, onDone }: { backend: Backend; onDone?: () 
         )}
       </header>
 
+      <div className="notice">{t("onb.boardNow", { board: boardLabel })}</div>
       {backend.selectRequired && (
         <div className="notice">
           {t(`onb.reason.${backend.selectRequired.reason}` as any, {
@@ -73,16 +77,21 @@ export function Onboarding({ backend, onDone }: { backend: Backend; onDone?: () 
             <li key={p.id} className="card">
               <div className="card-body">
                 <b>{p.name}</b> <span className="pill">{t(`type.${p.type}` as any)}</span>
-                {p.board === "rp2040js" && <span className="pill">{t("emu.kind")}</span>}
                 <div className="muted small">
                   {p.board_uid ? t("onb.board", { uid: p.board_uid }) : t("onb.noBoard")} · {t("onb.lastOpened", { when: when(p.last_opened) })}
                 </div>
+                {runtime && p.type !== runtime && <div className="muted small">{t("onb.otherRuntime")}</div>}
               </div>
               <div className="card-actions">
                 {st?.project?.id === p.id ? (
                   <span className="muted">{t("onb.current")}</span>
                 ) : (
-                  <button className="btn primary" disabled={!!busy} onClick={() => run("open", () => backend.action("project.select", { id: p.id }))}>
+                  <button
+                    className="btn primary"
+                    disabled={!!busy || (!!runtime && p.type !== runtime)}
+                    title={p.board_uid && p.board_uid !== d?.uid ? t("onb.rebind") : undefined}
+                    onClick={() => (!p.board_uid || p.board_uid === d?.uid || window.confirm(t("onb.confirmRebind", { name: p.name }))) && run("open", () => backend.action("project.select", { id: p.id }))}
+                  >
                     {t("onb.open")}
                   </button>
                 )}
@@ -113,19 +122,12 @@ export function Onboarding({ backend, onDone }: { backend: Backend; onDone?: () 
             {t("onb.name")}
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="my-project" />
           </label>
-          <div className="label">{t("onb.type")}</div>
-          <div className="button-row">
-            {(["circuitpython", "micropython"] as ProjectType[]).map((x) => (
-              <button key={x} className={`btn ${type === x ? "primary" : ""}`} onClick={() => setType(x)}>
-                {t(`type.${x}` as any)}
-              </button>
-            ))}
-          </div>
+          <p className="muted small">{t("onb.typeFromBoard", { type: runtime ? t(`type.${runtime}` as any) : "?" })}</p>
           <label className="check">
             <input type="checkbox" checked={github} onChange={(e) => setGithub(e.target.checked)} /> {t("onb.github")}
           </label>
           <div className="button-row">
-            <button className="btn primary" disabled={!!busy || !name.trim()} onClick={() => run("create", () => backend.action("project.create", { name: name.trim(), type, github }))}>
+            <button className="btn primary" disabled={!!busy || !name.trim()} onClick={() => run("create", () => backend.action("project.create", { name: name.trim(), github }))}>
               {t("onb.create")}
             </button>
             {busy === "create" && <span className="spinner" />}

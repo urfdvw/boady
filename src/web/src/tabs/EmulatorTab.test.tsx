@@ -19,8 +19,8 @@ function fakes() {
     subscribe: () => () => {},
     setPin: (g: number, v: boolean | null) => void calls.push([g, v]),
   };
-  const hw = { subscribe: () => () => {}, getVersion: () => 0, emulated: { runtime: "micropython" }, emulatorPins: pins } as unknown as DeviceManager;
-  const backend = { state: { project: { id: "p-dom", board: "rp2040js" } } } as unknown as Backend;
+  const hw = { subscribe: () => () => {}, getVersion: () => 0, emulated: { runtime: "micropython", board: "vb-dom" }, emulatorPins: pins } as unknown as DeviceManager;
+  const backend = { state: { project: { id: "p-dom" } } } as unknown as Backend;
   return { calls, hw, backend };
 }
 
@@ -79,7 +79,7 @@ describe("Emulator tab in a DOM", () => {
     expect(f.calls).toEqual([[14, false], [14, null]]);
   });
 
-  it("a switch stays on until pressed again, and its options are saved per project (review 10, coverage)", () => {
+  it("a switch stays on until pressed again, and its options are saved per virtual board (review 10, D52)", () => {
     const label = () => [...host.querySelectorAll(".emu-label.gpio")].find((e) => e.textContent?.startsWith("GP14")) as HTMLElement;
     act(() => label().dispatchEvent(new MouseEvent("click", { bubbles: true })));
     const choose = (name: string) =>
@@ -96,7 +96,7 @@ describe("Emulator tab in a DOM", () => {
     press();
     expect(f.calls).toEqual([[14, true], [14, null]]); // off again
     press();
-    const saved = JSON.parse(window.localStorage.getItem("boady.emulatorParts.p-dom")!);
+    const saved = JSON.parse(window.localStorage.getItem("boady.emulatorParts.vb-dom")!);
     expect(saved).toEqual({ parts: { 14: { button: "toggle", drive: "high", led: "activeHigh" } }, on: [14] });
     // LED lit on low: GP14 is high in the fake pins, so its LED goes dark
     const leds = () => [...host.querySelectorAll(".emu-led")].filter((e) => e.closest("g")?.textContent?.includes("GP14"));

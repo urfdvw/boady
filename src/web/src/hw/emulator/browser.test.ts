@@ -2,8 +2,8 @@
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
 import "fake-indexeddb/auto";
-import { checkFirmware, load, resetEmulatorStorage, startEmulator, store, WorkerHost, type WorkerLike } from "./browser";
-import { storeParts } from "./parts";
+import { checkFirmware, createBoard, deleteBoard, fromHex, getBoard, listBoards, loadFlash, mpyFor, putBoard, saveFlash, startBoard, toHex, WorkerHost, type WorkerLike } from "./browser";
+import { loadParts, storeParts } from "./parts";
 import { EmulatorLink } from "./link";
 
 class FakeWorker implements WorkerLike {
@@ -78,43 +78,86 @@ describe("browser emulator failures (review 3, finding 5)", () => {
     expect(w.sent.some((m) => m.type === "stop")).toBe(true);
   });
 
-  it("refuses something that is not a UF2 (e.g. an error page)", () => {
-    expect(() => checkFirmware(new TextEncoder().encode("<html>404</html>"), "fw.uf2")).toThrow("not a UF2");
-    const real = new Uint8Array(readFileSync(new URL("../../../public/emulator/firmware/micropython-rpi_pico-1.29.0.uf2", import.meta.url)));
-    expect(checkFirmware(real, "fw.uf2")).toBe(real);
+  it("refuses something that is not a UF2 (e.g. an error page), or a UF2 for another chip", () => {
+    expect(() => checkFirmware(new TextEncoder().encode("<html>404</html>"), "fw.uf2")).toThrow("not_uf2");
+    for (const f of ["micropython-rpi_pico-1.29.0.uf2", "circuitpython-raspberry_pi_pico-10.3.2.uf2"]) {
+      const real = new Uint8Array(readFileSync(new URL(`../../../public/emulator/firmware/${f}`, import.meta.url)));
+      expect(checkFirmware(real, f)).toBe(real);
+      const other = real.slice(0, 512);
+      new DataView(other.buffer).setUint32(8, 0x2000, true);
+      new DataView(other.buffer).setUint32(28, 0x68ed2b88, true); // RP2350 family
+      expect(() => checkFirmware(other, "rp2350.uf2")).toThrow("not_rp2040");
+    }
+  });
+
+  it("knows the .mpy version of a firmware version", () => {
+    expect(mpyFor("micropython", "1.29.0")).toBe(6);
+    expect(mpyFor("micropython", "1.19.1")).toBe(5);
+    expect(mpyFor("circuitpython", "10.3.2")).toBe(6);
+    expect(mpyFor("circuitpython", "8.2.10")).toBe(5);
+    expect(mpyFor("circuitpython", "x")).toBeNull();
   });
 });
 
-describe("emulator storage in IndexedDB (review 3, test gap)", () => {
-  it("keeps flash and UID per project; reset drops the files but keeps the UID", async () => {
-    const uid = Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]);
-    const flash = new Uint8Array(2 * 1024 * 1024).fill(7);
-    await store("p1", { flash, uid });
-    const back = await load("p1");
-    expect(Array.from(back!.uid)).toEqual(Array.from(uid));
-    expect(back!.flash!.length).toBe(flash.length);
-    expect(back!.flash![12345]).toBe(7);
-    expect(await load("p2")).toBeUndefined(); // each test project has its own board
-    await resetEmulatorStorage("p1");
-    const reset = await load("p1");
-    expect(reset!.flash).toBeNull();
-    expect(Array.from(reset!.uid)).toEqual(Array.from(uid)); // stays bound to its project
+describe("virtual boards in IndexedDB (D52)", () => {
+  const uf2 = () => new Uint8Array(readFileSync(new URL("../../../public/emulator/firmware/micropython-rpi_pico-1.29.0.uf2", import.meta.url)));
+
+  it("makes boards with their own machine ID; built-in firmware data is known, an uploaded UF2's is not yet", async () => {
+    const a = await createBoard({ name: " pico A ", runtime: "circuitpython" });
+    const b = await createBoard({ name: "pico B", runtime: "micropython", uf2: { bytes: uf2(), name: "my.uf2" } });
+    expect(a.name).toBe("pico A");
+    expect(a.uid).toMatch(/^[0-9A-F]{16}$/);
+    expect(a.uid).not.toBe(b.uid);
+    expect([a.version, a.mpy, a.firmware]).toEqual(["10.3.2", 6, "builtin"]);
+    expect([b.version, b.mpy, b.firmware, b.firmwareLabel]).toEqual([null, null, "uf2", "my.uf2"]);
+    expect((await listBoards()).map((x) => x.id)).toEqual(expect.arrayContaining([a.id, b.id]));
+    await putBoard({ ...b, version: "1.29.0", mpy: 6 });
+    expect((await getBoard(b.id))?.version).toBe("1.29.0");
+    await expect(createBoard({ name: "  ", runtime: "micropython" })).rejects.toThrow("invalid_board_name");
+    await expect(createBoard({ name: "bad", runtime: "micropython", uf2: { bytes: new Uint8Array(10), name: "x.uf2" } })).rejects.toThrow("not_uf2");
+    expect(toHex(fromHex(a.uid))).toBe(a.uid);
   });
 
-  it("closing a running emulator saves its flash through the link", async () => {
+  it("keeps each board's files apart; deleting a board removes its files and settings", async () => {
+    const kv = new Map<string, string>();
+    const storage = { getItem: (k: string) => kv.get(k) ?? null, setItem: (k: string, v: string) => void kv.set(k, v), removeItem: (k: string) => void kv.delete(k) };
+    const a = await createBoard({ name: "a", runtime: "micropython" });
+    const b = await createBoard({ name: "b", runtime: "micropython" });
+    await saveFlash(a.id, new Uint8Array(2 * 1024 * 1024).fill(7));
+    await saveFlash(b.id, new Uint8Array(2 * 1024 * 1024).fill(9));
+    expect((await loadFlash(a.id))![12345]).toBe(7);
+    expect((await loadFlash(b.id))![12345]).toBe(9);
+    storeParts(a.id, { parts: { 14: { button: "toggle", drive: "low", led: "activeHigh" } }, on: [14] }, storage);
+    await deleteBoard(a.id, storage);
+    expect(await getBoard(a.id)).toBeUndefined();
+    expect(await loadFlash(a.id)).toBeUndefined();
+    expect(loadParts(a.id, storage)).toEqual({ parts: {}, on: [] });
+    expect((await loadFlash(b.id))![12345]).toBe(9);
+  });
+
+  it("closing a running board saves its flash through the link", async () => {
     const w = new FakeWorker();
     const host = new WorkerHost(w);
-    const uid = Uint8Array.from([9, 9, 9, 9, 9, 9, 9, 9]);
-    const link = new EmulatorLink(host, { runtime: "circuitpython", firmware: "x" }, (f) => store("p3", { flash: f, uid }));
+    const link = new EmulatorLink(host, { runtime: "circuitpython", firmware: "x" }, (f) => saveFlash("vb-close", f));
     w.reply({ type: "ready" });
     await host.ready();
     const closing = link.close();
     const req = w.sent.find((m) => m.type === "flash");
     w.reply({ type: "flash", id: req.id, flash: new Uint8Array(2 * 1024 * 1024).fill(3) });
     await closing;
-    const saved = await load("p3");
-    expect(saved!.flash![0]).toBe(3);
+    expect((await loadFlash("vb-close"))![0]).toBe(3);
     expect(w.sent.some((m) => m.type === "stop")).toBe(true);
+  });
+
+  it("starts an uploaded UF2 from IndexedDB, with the board's machine ID", async () => {
+    const b = await createBoard({ name: "u", runtime: "micropython", uf2: { bytes: uf2(), name: "my.uf2" } });
+    const w = new FakeWorker();
+    const started = startBoard(b, { fetch: async () => ({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }), worker: () => w, storage: null });
+    for (let i = 0; i < 50 && !w.sent.some((m) => m.type === "start"); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(w.sent[0].firmware.length).toBe(uf2().length);
+    expect(toHex(w.sent[0].uid)).toBe(b.uid);
+    w.reply({ type: "ready" });
+    expect((await started).emulated).toEqual({ runtime: "micropython", firmware: "my.uf2", board: b.id });
   });
 });
 
@@ -122,8 +165,7 @@ describe("saving while running in the browser (review 4, finding 5)", () => {
   it("a flash write reported by the worker saves the image", async () => {
     const w = new FakeWorker();
     const host = new WorkerHost(w);
-    const uid = Uint8Array.from([4, 4, 4, 4, 4, 4, 4, 4]);
-    new EmulatorLink(host, { runtime: "micropython", firmware: "x", project: "p9" }, (f) => store("p9", { flash: f, uid }));
+    new EmulatorLink(host, { runtime: "micropython", firmware: "x", board: "vb-p9" }, (f) => saveFlash("vb-p9", f));
     w.reply({ type: "ready" });
     await host.ready();
     w.reply({ type: "flashChanged" });
@@ -131,8 +173,8 @@ describe("saving while running in the browser (review 4, finding 5)", () => {
     const req = w.sent.find((m) => m.type === "flash");
     expect(req, "no flash requested after flashChanged").toBeTruthy();
     w.reply({ type: "flash", id: req.id, flash: new Uint8Array(2 * 1024 * 1024).fill(5) });
-    for (let i = 0; i < 50 && !(await load("p9")); i++) await new Promise((r) => setTimeout(r, 10));
-    expect((await load("p9"))!.flash![100]).toBe(5);
+    for (let i = 0; i < 50 && !(await loadFlash("vb-p9")); i++) await new Promise((r) => setTimeout(r, 10));
+    expect((await loadFlash("vb-p9"))![100]).toBe(5);
   });
 });
 
@@ -141,10 +183,11 @@ describe("saved switches (review 8, finding 5)", () => {
   it("are passed to the worker with the start parameters, without the Emulator tab", async () => {
     const kv = new Map<string, string>();
     const storage = { getItem: (k: string) => kv.get(k) ?? null, setItem: (k: string, v: string) => void kv.set(k, v) };
-    storeParts("sw-project", { parts: { 14: { button: "toggle", drive: "low", led: "activeHigh" }, 3: { button: "toggle", drive: "high", led: "activeHigh" } }, on: [14, 3] }, storage);
+    const board = await createBoard({ name: "sw", runtime: "micropython" });
+    storeParts(board.id, { parts: { 14: { button: "toggle", drive: "low", led: "activeHigh" }, 3: { button: "toggle", drive: "high", led: "activeHigh" } }, on: [14, 3] }, storage);
     const w = new FakeWorker();
     const uf2 = readFileSync(new URL("../../../public/emulator/firmware/micropython-rpi_pico-1.29.0.uf2", import.meta.url));
-    const started = startEmulator("sw-project", "micropython", {
+    const started = startBoard(board, {
       fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => uf2.buffer.slice(uf2.byteOffset, uf2.byteOffset + uf2.byteLength) }),
       worker: () => w,
       storage,
@@ -156,6 +199,6 @@ describe("saved switches (review 8, finding 5)", () => {
     expect(w.sent[0].inputs).toEqual([[14, false], [3, true]]);
     w.reply({ type: "ready" });
     const link = await started;
-    expect(link.emulated.project).toBe("sw-project");
+    expect(link.emulated.board).toBe(board.id);
   });
 });

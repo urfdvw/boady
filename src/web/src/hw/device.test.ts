@@ -11,6 +11,7 @@ function fakeCircuitPython(dm: DeviceManager, opts: { hashlib: boolean }) {
   const run = (code: string): [string, string] => {
     const P = (m: RegExpMatchArray | null) => (m ? fromUtf8(parsePyBytes(m[1])) : "");
     if (code.includes("print(supervisor.runtime.autoreload)")) return ["True\r\n", ""];
+    if (code.includes("getmount('/').readonly, hasattr")) return [`${state.usbDisabled ? "False" : "True"} True\r\n`, ""];
     if (code.includes("hasattr(storage")) return [`True ${state.usbDisabled ? "False" : "True"}\r\n`, ""];
     if (code.includes("unsafe_disable_usb_drive()")) return ((state.usbDisabled = true), ["", ""]);
     if (code.includes("print(storage.getmount('/').readonly)")) return [state.usbDisabled ? "False\r\n" : "True\r\n", ""];
@@ -173,43 +174,45 @@ describe("MSC lock", () => {
   });
 });
 
-describe("test projects use only their emulator (D40)", () => {
-  it("drops a real board when the open project is a test project", async () => {
+describe("connect flow steps (D51, D52)", () => {
+  it("checks the CircuitPython filesystem: read-only drive, runtime switch available", async () => {
     const { dm } = setup();
     fakeCircuitPython(dm, { hashlib: true });
-    let closed = false;
-    (dm.conns.repl as any).close = async () => void (closed = true);
-    (dm as any).sink.state = () => ({ project: { type: "circuitpython", board: "rp2040js" }, device: {}, serial: { lock: {} } });
-    dm.onState();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(dm.attached).toBe(false);
-    expect(closed).toBe(true);
+    expect(await dm.checkFs()).toEqual({ readonly: true, canSwitch: true });
   });
 
-  it("drops another test project's emulator when a project is opened (review 4, finding 3)", async () => {
-    const { dm } = setup();
-    let closed = false;
-    const link: any = { info: {}, port: null, emulated: { runtime: "circuitpython", firmware: "x", project: "A" }, onData: () => {}, onLost: () => {}, write: async () => {}, close: async () => void (closed = true) };
-    await dm.connectEmulator(link);
-    (dm as any).sink.state = () => ({ project: { id: "A", type: "circuitpython", board: "rp2040js" }, device: {}, serial: { lock: {} } });
-    dm.onState();
-    expect(dm.attached).toBe(true); // its own project: kept
-    (dm as any).sink.state = () => ({ project: { id: "B", type: "circuitpython", board: null }, device: {}, serial: { lock: {} } });
-    dm.onState();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(dm.attached).toBe(false);
-    expect(closed).toBe(true);
+  it("records the filesystem access and tells the backend (not 'none')", () => {
+    const { dm, sent } = setup();
+    dm.setFs("switch");
+    dm.setFs("none");
+    expect(sent.filter((m) => m.type === "device.update")).toEqual([{ type: "device.update", fs: "switch" }]);
+    expect(dm.fsMode).toBe("none");
   });
 
-  it("does not auto-connect real ports for a test project", async () => {
-    const { dm } = setup();
-    (dm as any).caps = { serial: true, msc: false };
-    (dm as any).sink.state = () => ({ project: { type: "micropython", board: "rp2040js" }, device: {}, serial: { lock: {} } });
-    let asked = false;
-    (globalThis as any).navigator.serial = { getPorts: async () => ((asked = true), []) };
-    await dm.autoConnect();
-    expect(asked).toBe(false);
-    delete (globalThis as any).navigator.serial;
+  it("announces a virtual board with its known data; disconnecting forgets it", async () => {
+    const { dm, sent } = setup();
+    let closed = false;
+    const link: any = { info: {}, port: null, emulated: { runtime: "micropython", firmware: "x", board: "vb-1" }, onData: () => {}, onLost: () => {}, write: async () => {}, close: async () => void (closed = true) };
+    const info = { id: "vb-1", name: "pico", uid: "0102030405060708", runtime: "micropython", version: "1.29.0", mpy: 6 };
+    expect(await dm.connectEmulator(link, info)).toEqual(info);
+    const att = sent.find((m) => m.type === "device.attached");
+    expect(att.virtual).toEqual({ id: "vb-1", uid: "0102030405060708", runtime: "micropython", version: "1.29.0", mpy: 6 });
+    expect(dm.virtual?.name).toBe("pico");
+    dm.setFs("serial");
+    await dm.disconnect(false);
+    expect(closed).toBe(true);
+    expect(dm.virtual).toBeNull();
+    expect(dm.fsMode).toBeNull();
+    expect(sent.at(-1)).toEqual({ type: "device.detached" });
+  });
+
+  it("a real board is announced without virtual data", async () => {
+    const { dm, sent } = setup();
+    fakeCircuitPython(dm, { hashlib: true });
+    dm.retryIdentify();
+    const att = sent.find((m) => m.type === "device.attached");
+    expect(att).toBeTruthy();
+    expect(att.virtual).toBeUndefined();
   });
 });
 

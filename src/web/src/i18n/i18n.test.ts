@@ -30,11 +30,10 @@ describe("i18n", () => {
   });
 
   it("translates backend notices (review 10, coverage)", () => {
-    const pulled = 'pulled: {"added": ["a.py"], "modified": [], "deleted": ["b.py", "c.py"], "channel": "serial", "program_stopped": true}';
-    expect(translateNotice("en", pulled)).toBe("Pulled the board files into src/: 1 added, 0 modified, 2 deleted.");
-    expect(translateNotice("en", "pulled: not json")).toBe("pulled: not json");
-    expect(translateNotice("en", "pull_failed: Device not connected.")).toBe("Could not pull from the board: Device not connected.");
-    expect(translateNotice("zh", "pull_declined")).toBe(translate("zh", "notice.pull_declined"));
+    expect(translateNotice("en", 'mirror_refreshed: {"files": 4, "unsaved": 2}')).toBe("Board read: 4 files, 2 unsaved.");
+    expect(translateNotice("en", "mirror_refreshed: not json")).toBe("mirror_refreshed: not json");
+    expect(translateNotice("en", "refresh_failed: Device not connected.")).toBe("Could not read the board: Device not connected.");
+    expect(translateNotice("zh", 'mirror_refreshed: {"files": 1, "unsaved": 0}')).toBe(translate("zh", "notice.mirror_refreshed", { files: 1, unsaved: 0 }));
     expect(translateNotice("en", "Claude Code could not start: boom")).toBe("Claude Code could not start: boom"); // unknown: as is
   });
 });

@@ -6,6 +6,9 @@ import { TabBar } from "./components/TabBar";
 import { I18nContext, translate, type Lang } from "./i18n";
 import { initialTabs, sanitize, selectOne, selectTwo, selectWithModifier, visibleOpen, type TabId, type TabState } from "./layout/tabs";
 import { useViewport } from "./layout/viewport";
+import { InitialSync } from "./components/InitialSync";
+import { boardReady, Connect } from "./pages/Connect";
+import { Login } from "./pages/Login";
 import { Onboarding } from "./pages/Onboarding";
 import { Offline, Pairing } from "./pages/Status";
 import { ChatTab } from "./tabs/ChatTab";
@@ -45,6 +48,7 @@ export function App({ backend: b, hw }: { backend: Backend; hw: DeviceManager | 
 
   const serverLang = backend.state?.prefs.language as Lang | undefined;
   const lang: Lang = serverLang === "en" || serverLang === "zh" ? serverLang : localLang;
+  const t = (k: string, v?: Record<string, string | number>) => translate(lang, k, v);
   const i18n = useMemo(() => ({ lang, t: (k: string, v?: Record<string, string | number>) => translate(lang, k, v) }), [lang]);
 
   useEffect(() => {
@@ -63,11 +67,26 @@ export function App({ backend: b, hw }: { backend: Backend; hw: DeviceManager | 
   };
 
   const connected = backend.status === "connected" && backend.state !== null;
-  const onboarding = connected && (!backend.state!.project || showOnboarding || !!backend.selectRequired);
-  // D42: the Emulator tab exists for test projects and while the emulator is connected
-  const hidden: TabId[] = backend.state?.project?.board === "rp2040js" || dm?.emulated ? [] : ["emulator"];
+  // D51: Claude login first, then a board, then a project
+  const claude = backend.state?.auth.claude;
+  const loggedIn = !!claude?.logged_in;
+  const ready = boardReady(backend, dm);
+  const project = backend.state?.project ?? null;
+  // a board was ready in this page: losing it is "disconnected", not "connect a board"
+  const [hadBoard, setHadBoard] = useState(false);
+  useEffect(() => {
+    if (ready) setHadBoard(true);
+  }, [ready]);
+  const onboarding = connected && ready && (!project || showOnboarding || !!backend.selectRequired);
+  // D52: the Emulator tab exists while a virtual board is connected
+  const hidden: TabId[] = dm?.emulated ? [] : ["emulator"];
   const shown = visibleOpen(tabs, hidden);
-  const chatVisible = connected && !onboarding && shown.includes("chat");
+  const chatVisible = connected && loggedIn && !!project && !onboarding && shown.includes("chat");
+
+  // boards connect (and a granted real board auto-connects) only after the login (D51)
+  useEffect(() => {
+    if (connected && loggedIn) hw?.init().catch((e) => console.warn("hardware init failed", e));
+  }, [hw, connected, loggedIn]);
 
   useEffect(() => {
     backend.setChatVisible(chatVisible);
@@ -82,6 +101,14 @@ export function App({ backend: b, hw }: { backend: Backend; hw: DeviceManager | 
   let body;
   if (backend.status === "pairing" || backend.status === "badtoken") body = <Pairing backend={backend} />;
   else if (!connected) body = <Offline backend={backend} />;
+  else if (!claude)
+    body = (
+      <div className="center-page">
+        <span className="spinner" /> <p>{t("login.checking")}</p>
+      </div>
+    );
+  else if (!loggedIn) body = <Login backend={backend} />;
+  else if (!project && !ready) body = <Connect backend={backend} hw={hw} />;
   else if (onboarding)
     body = <Onboarding backend={backend} onDone={backend.state!.project ? () => setShowOnboarding(false) : undefined} />;
   else {
@@ -122,6 +149,8 @@ export function App({ backend: b, hw }: { backend: Backend; hw: DeviceManager | 
         <main className="content">
           <SplitView panes={shown.map((id) => <div key={id} className="pane-inner">{render(id)}</div>)} landscape={landscape} keyboard={keyboard} />
         </main>
+        {/* the board went away: the connect screen covers the app, whose tabs stay mounted (D51) */}
+        {!ready ? <Connect backend={backend} hw={hw} overlay lost={hadBoard} /> : project?.initial_sync_pending ? <InitialSync backend={backend} /> : null}
       </div>
     );
   }

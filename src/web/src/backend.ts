@@ -3,13 +3,17 @@ import type { Connection, Hardware } from "./adapters/types";
 
 export type ProjectType = "circuitpython" | "micropython";
 
+export type PermissionLevel = "write_protect" | "auto";
+
 export interface ProjectInfo {
   id: string;
   name: string;
   type: ProjectType;
-  /** Fixed by the first connection: a real USB board, or the rp2040js emulator (test project). */
-  board: "usb" | "rp2040js" | null;
   board_uid: string | null;
+  /** D50: two levels; only the agent's save to the board asks in write_protect. */
+  permission_level: PermissionLevel;
+  /** D51: the one initial sync question after create / clone is still open. */
+  initial_sync_pending: boolean;
   last_opened: number | null;
   created_at: number;
   dir: string;
@@ -43,14 +47,32 @@ export interface DeviceInfo {
   mpy_version: number | null;
   version: string | null;
   channel: string | null;
+  /** id of the virtual board, null for a real board (D52) */
+  virtual: string | null;
+  /** CircuitPython filesystem access found by the frontend (D51) */
+  fs: "serial" | "msc" | "switch" | null;
   identifying: boolean;
   error: string | null;
-  last_sync: { time: number; direction: "pull" | "push"; summary: Record<string, number> } | null;
+  last_sync: { time: number; direction: string; summary: Record<string, unknown> } | null;
+}
+
+/** One unsaved file: local git src/ and the mirror of the board differ (D49). */
+export interface BoardEntry {
+  path: string;
+  status: "local_only" | "board_only" | "modified";
+}
+
+export interface BoardState {
+  status: BoardEntry[];
+  mirror_time: number | null;
+  complete: boolean;
+  /** the mirror does not describe the connected board (yet) */
+  stale: boolean;
 }
 
 export interface BackendState {
   version: string;
-  prefs: { language?: string; last_project?: string | null };
+  prefs: { language?: string };
   projects: ProjectInfo[];
   project: ProjectInfo | null;
   device: DeviceInfo;
@@ -59,6 +81,7 @@ export interface BackendState {
   auth: { claude: any; github: any };
   tree: TreeEntry[];
   git: { status: GitChange[]; log: Commit[]; remotes: string[] };
+  board: BoardState;
 }
 
 export type ChatItem =
@@ -70,15 +93,15 @@ export type ChatItem =
       id: string;
       kind: "permission";
       request_id: string;
-      perm_kind: "tool" | "confirm";
       status: "pending" | "allowed" | "denied";
       tool?: string;
       input?: any;
-      what?: string;
-      detail?: any;
     };
 
 export type ConnStatus = "connecting" | "pairing" | "badtoken" | "connected" | "offline" | "replaced";
+
+/** Paths (project-relative) changed on disk, from the backend's watcher. */
+export type FilesListener = (paths: string[], project: string) => void;
 
 const TOKEN_KEY = "boady.token";
 
@@ -122,6 +145,7 @@ export class Backend {
 
   private version = 0;
   private listeners = new Set<() => void>();
+  private filesListeners = new Set<FilesListener>();
   private actions = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   private nextId = 1;
   /** Unique per page, so an answer meant for an older window can never match a request here. */
@@ -166,6 +190,12 @@ export class Backend {
   reconnect(): void {
     this.conn.close();
     this.start();
+  }
+
+  /** Files changed on disk (Claude, git, the user's other tools): the Files tab reloads them. */
+  onFilesChanged(fn: FilesListener): () => void {
+    this.filesListeners.add(fn);
+    return () => this.filesListeners.delete(fn);
   }
 
   // --- store plumbing ---
@@ -218,10 +248,13 @@ export class Backend {
       case "permission_request":
         this.pending.set(m.request_id, m);
         if (!this.items.some((i) => i.id === m.request_id)) {
-          const { type: _t, request_id, kind, ...rest } = m;
-          this.items = [...this.items, { id: request_id, kind: "permission", request_id, perm_kind: kind, status: "pending", ...rest }];
+          const { type: _t, request_id, kind: _k, ...rest } = m;
+          this.items = [...this.items, { id: request_id, kind: "permission", request_id, status: "pending", ...rest }];
         }
         this.bump();
+        break;
+      case "files.changed":
+        for (const l of this.filesListeners) l(m.paths || [], m.project);
         break;
       case "project.select_required":
         this.selectRequired = m;
@@ -315,7 +348,7 @@ export class Backend {
     // work on a project's files, git or board names the project this page shows; the backend
     // refuses it if another project is open by now (review 13)
     const project = this.state?.project?.id;
-    if (project && /^(file|git|lib|device)\./.test(action)) params = { project, ...params };
+    if (project && /^(file|git|lib|board)\.|^project\.(set_permission|initial_sync)$/.test(action)) params = { project, ...params };
     return new Promise<T>((resolve, reject) => {
       if (this.status !== "connected") {
         reject(new Error("not connected"));

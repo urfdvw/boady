@@ -1,27 +1,80 @@
-import { ArrowLeft, ChevronDown, ChevronRight, File, Folder, Save } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, File, FilePlus, Folder, FolderPlus, GitCompare, Pencil, RefreshCw, Trash2, Undo2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Backend, GitChange } from "../backend";
+import type { Backend } from "../backend";
 import { CodeEditor } from "../components/CodeEditor";
-import { useI18n } from "../i18n";
+import { DiffView } from "../components/DiffView";
+import { translateError, useI18n } from "../i18n";
+import { AutoSaver } from "../state/autosave";
 import { getOpen, readApplies, setOpen, type OpenFile, type ReadTicket } from "../state/drafts";
+import { mergeTree, srcRel, SRC, visibleRows, type Mark } from "../state/fileTree";
 
-const MARK: Record<GitChange["status"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
+const MARK_CLASS: Record<Mark, string> = { A: "mark-a", D: "mark-d", M: "mark-m" };
 
+/**
+ * Files tab (D49): the local git, edited seamlessly (written 400 ms after the last
+ * keystroke), and the files that differ from the board's mirror, saved to the board
+ * or discarded per file, several at once or all.
+ */
 export function FilesTab({ backend, landscape }: { backend: Backend; landscape: boolean }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const st = backend.state;
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const projectId = st?.project?.id;
+  const board = st?.board;
+  const unsaved = board?.status ?? [];
+  const rows = useMemo(() => mergeTree(st?.tree ?? [], unsaved), [st?.tree, unsaved]);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const restored = getOpen(projectId);
   const [path, setPath] = useState<string | null>(restored?.path ?? null);
   const [file, setFile] = useState<OpenFile["file"] | null>(restored?.file ?? null);
   const [text, setText] = useState(restored?.text ?? "");
-  const [saved, setSaved] = useState(restored?.saved ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const dirty = file?.text !== undefined && text !== saved;
-  // latest editor state for async read answers (closures would see stale values)
-  const live = useRef({ seq: 0, path, text, saved });
-  live.current = { ...live.current, path, text, saved };
+  const [showDiff, setShowDiff] = useState(false);
+  const [diff, setDiff] = useState("");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [, setTick] = useState(0);
+  const saver = useRef<AutoSaver | null>(null);
+  // latest editor state for async answers (closures would see stale values)
+  const live = useRef({ seq: 0, path, text, saved: restored?.saved ?? "" });
+  live.current = { ...live.current, path, text, saved: saver.current?.written ?? live.current.saved };
+
+  const row = rows.find((r) => r.path === path);
+  const ghost = !!row?.ghost;
+  const rel = path ? srcRel(path) : null;
+  const entry = rel !== null ? unsaved.find((e) => e.path === rel) : undefined;
+
+  const makeSaver = (p: string, initial: string) => {
+    saver.current?.dispose();
+    const s = new AutoSaver(
+      (body) => backend.action("file.write", { path: p, text: body }),
+      initial,
+      undefined,
+      () => setTick((n) => n + 1),
+    );
+    saver.current = s;
+    return s;
+  };
+
+  // a draft kept from before (tab closed while typing): write it now
+  useEffect(() => {
+    if (!restored || restored.file.text === undefined) return;
+    const s = makeSaver(restored.path, restored.saved);
+    if (restored.text !== restored.saved) s.edit(restored.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // closing the tab writes what is still pending
+  useEffect(
+    () => () => {
+      void saver.current?.flush();
+      saver.current?.dispose();
+    },
+    [],
+  );
+
+  // keep the open file and the draft outside the component (survives tab switches)
+  useEffect(() => {
+    setOpen(projectId, path && file ? { path, file, text, saved: saver.current?.written ?? text } : null);
+  });
 
   const read = async (p: string, opening: boolean) => {
     const ticket: ReadTicket = { seq: ++live.current.seq, path: p, text: live.current.text, opening };
@@ -30,91 +83,199 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     setPath(p);
     setFile(f);
     setText(f.text ?? "");
-    setSaved(f.text ?? "");
+    live.current.text = f.text ?? "";
+    if (f.text !== undefined) makeSaver(p, f.text);
+    else saver.current = null;
   };
 
-  // keep the open file and the draft outside the component (survives tab switches)
-  useEffect(() => {
-    setOpen(projectId, path && file ? { path, file, text, saved } : null);
-  }, [projectId, path, file, text, saved]);
-
-  const status = useMemo(() => {
-    const m = new Map<string, GitChange["status"]>();
-    for (const c of st?.git.status ?? []) {
-      m.set(c.path, c.status);
-      const parts = c.path.split("/");
-      for (let i = 1; i < parts.length; i++) {
-        const d = parts.slice(0, i).join("/");
-        if (!m.has(d)) m.set(d, "modified");
-      }
+  const open = async (p: string, isGhost: boolean) => {
+    setNote(null);
+    await saver.current?.flush();
+    if (isGhost) {
+      saver.current = null;
+      setPath(p);
+      setFile({ binary: true });
+      setText("");
+      setShowDiff(true);
+      return;
     }
-    return m;
-  }, [st?.git.status]);
-
-  const open = async (p: string) => {
-    if (dirty && !window.confirm(t("files.discard"))) return;
-    setError(null);
+    setShowDiff(false);
     try {
       await read(p, true);
     } catch (e: any) {
-      setError(e.message);
+      setNote({ ok: false, text: translateError(lang, e.message) });
     }
   };
 
-  // reload the open file when it changed on disk and has no local edits
-  const entry = st?.tree.find((e) => e.path === path);
+  // files changed on disk: reload the open one unless it is our own echo or the user is typing
+  useEffect(
+    () =>
+      backend.onFilesChanged(async (paths, project) => {
+        const p = live.current.path;
+        if (project !== projectId || !p || !paths.includes(p) || !saver.current) return;
+        try {
+          const f = await backend.action("file.read", { path: p });
+          if (live.current.path !== p || f.text === undefined || !saver.current) return;
+          if (saver.current.onDisk(f.text) === "replace") {
+            setText(f.text);
+            live.current.text = f.text;
+          }
+        } catch {
+          /* deleted: the tree update closes it */
+        }
+      }),
+    [backend, projectId],
+  );
+
+  // the open file disappeared (deleted, renamed, or a ghost that got discarded/saved)
   useEffect(() => {
-    if (!path || dirty) return;
-    if (!entry) {
+    if (path && !row) {
+      saver.current?.dispose();
+      saver.current = null;
       setPath(null);
       setFile(null);
-      return;
     }
-    read(path, false).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st?.tree, st?.git.status]);
+  }, [rows]);
 
-  const save = async () => {
-    if (!path) return;
-    try {
-      await backend.action("file.write", { path, text });
-      setSaved(text);
-    } catch (e: any) {
-      setError(e.message);
-    }
+  // board diff of the open file (only for the file still selected, review 13)
+  useEffect(() => {
+    if (!showDiff || rel === null) return setDiff("");
+    let current = true;
+    backend
+      .action("board.diff", { path: rel })
+      .then((r) => current && setDiff(r.diff || ""))
+      .catch((e) => current && setDiff(String(e.message)));
+    return () => {
+      current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showDiff, rel, board]);
+
+  // selection holds only files that are still unsaved
+  const unsavedPaths = useMemo(() => new Set(unsaved.map((e) => e.path)), [unsaved]);
+  const chosen = [...selected].filter((p) => unsavedPaths.has(p));
+  const allChosen = unsaved.length > 0 && chosen.length === unsaved.length;
+  const toggle = (p: string) => {
+    const s = new Set(chosen);
+    s.has(p) ? s.delete(p) : s.add(p);
+    setSelected(s);
   };
 
-  const visible = (st?.tree ?? []).filter((e) => {
-    const parts = e.path.split("/");
-    for (let i = 1; i < parts.length; i++) if (collapsed.has(parts.slice(0, i).join("/"))) return false;
-    return true;
-  });
+  const run = async (label: string, fn: () => Promise<any>, done?: (r: any) => string) => {
+    setBusy(label);
+    setNote(null);
+    try {
+      await saver.current?.flush();
+      const r = await fn();
+      if (done) setNote({ ok: true, text: done(r) });
+    } catch (e: any) {
+      setNote({ ok: false, text: translateError(lang, e.message) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const saveFiles = (paths: string[]) =>
+    run("save", () => backend.action("board.save", { paths }), (r) => t("files.savedSummary", { written: r.written?.length ?? 0, deleted: r.deleted?.length ?? 0 }));
+  const discardFiles = (paths: string[]) =>
+    window.confirm(t("files.confirmDiscard", { n: paths.length })) &&
+    run("discard", () => backend.action("board.discard", { paths }), () => t("files.discarded", { n: paths.length }));
+  const refresh = () => run("refresh", () => backend.action("board.refresh"), (r) => t("files.refreshed", { files: r.files ?? 0, unsaved: r.unsaved ?? 0 }));
+
+  const baseDir = () => {
+    if (!path) return SRC;
+    if (row?.dir) return path + "/";
+    const i = path.lastIndexOf("/");
+    return i < 0 ? "" : path.slice(0, i + 1);
+  };
+  const create = (dir: boolean) => {
+    const name = window.prompt(dir ? t("files.newFolderPrompt") : t("files.newFilePrompt"), baseDir());
+    if (!name?.trim() || name.endsWith("/")) return;
+    const p = name.trim();
+    run("create", async () => {
+      await backend.action("file.create", { path: p, dir });
+      if (!dir) await open(p, false);
+    });
+  };
+  const remove = (p: string) =>
+    window.confirm(t("files.confirmDelete", { path: p })) &&
+    run("delete", async () => {
+      saver.current?.dispose();
+      saver.current = null;
+      await backend.action("file.delete", { path: p });
+    });
+  const rename = (p: string) => {
+    const to = window.prompt(t("files.renamePrompt"), p);
+    if (!to?.trim() || to.trim() === p) return;
+    run("rename", async () => {
+      await backend.action("file.rename", { from: p, to: to.trim() });
+      if (p === path) await open(to.trim(), false);
+    });
+  };
+
+  const when = board?.mirror_time ? new Date(board.mirror_time * 1000).toLocaleString(lang) : t("common.never");
+
+  const toolbar = (
+    <div className="files-bar">
+      <label className="check" title={t("files.selectAll")}>
+        <input type="checkbox" checked={allChosen} disabled={unsaved.length === 0} onChange={() => setSelected(allChosen ? new Set() : new Set(unsavedPaths))} />
+        <span>{t("files.unsavedCount", { n: unsaved.length })}</span>
+      </label>
+      <button className="btn" disabled={!!busy || chosen.length === 0} onClick={() => saveFiles(chosen)}>
+        <Upload size={14} /> {t("files.save")}
+      </button>
+      <button className="btn" disabled={!!busy || chosen.length === 0} onClick={() => discardFiles(chosen)}>
+        <Undo2 size={14} /> {t("files.dontSave")}
+      </button>
+      <button className="btn icon" title={t("files.refresh")} disabled={!!busy} onClick={refresh}>
+        <RefreshCw size={14} />
+      </button>
+      <button className="btn icon" title={t("files.newFile")} disabled={!!busy} onClick={() => create(false)}>
+        <FilePlus size={14} />
+      </button>
+      <button className="btn icon" title={t("files.newFolder")} disabled={!!busy} onClick={() => create(true)}>
+        <FolderPlus size={14} />
+      </button>
+      {busy && <span className="spinner" />}
+      <span className="muted small files-mirror">
+        {t("files.mirrorTime", { when })}
+        {board?.stale && <span className="pill warn">{t("files.stale")}</span>}
+      </span>
+    </div>
+  );
 
   const tree = (
     <div className="file-tree">
-      {visible.length === 0 && <div className="empty">{t("files.empty")}</div>}
-      {visible.map((e) => {
+      {rows.length === 0 && <div className="empty">{t("files.empty")}</div>}
+      {visibleRows(rows, collapsed).map((e) => {
         const depth = e.path.split("/").length - 1;
         const name = e.path.split("/").pop();
-        const s = status.get(e.path);
+        const r = srcRel(e.path);
+        const checkable = !e.dir && e.mark && r !== null;
         return (
-          <button
-            key={e.path}
-            className={`tree-row ${e.path === path ? "selected" : ""} ${s ? `git-${s}` : ""}`}
-            style={{ paddingLeft: 8 + depth * 14 }}
-            onClick={() => {
-              if (e.dir) {
-                const c = new Set(collapsed);
-                c.has(e.path) ? c.delete(e.path) : c.add(e.path);
-                setCollapsed(c);
-              } else open(e.path);
-            }}
-          >
-            {e.dir ? (collapsed.has(e.path) ? <ChevronRight size={14} /> : <ChevronDown size={14} />) : <span className="tree-pad" />}
-            {e.dir ? <Folder size={14} /> : <File size={14} />}
-            <span className="ellipsis">{name}</span>
-            {s && !e.dir && <span className="git-mark">{MARK[s]}</span>}
-          </button>
+          <div key={e.path} className={`tree-row ${e.path === path ? "selected" : ""} ${e.ghost ? "ghost" : ""}`} style={{ paddingLeft: 4 + depth * 14 }}>
+            {checkable ? (
+              <input type="checkbox" aria-label={t("files.select", { path: e.path })} checked={chosen.includes(r!)} onChange={() => toggle(r!)} />
+            ) : (
+              <span className="tree-pad" />
+            )}
+            <button
+              className="tree-name"
+              onClick={() => {
+                if (e.dir) {
+                  const c = new Set(collapsed);
+                  c.has(e.path) ? c.delete(e.path) : c.add(e.path);
+                  setCollapsed(c);
+                } else open(e.path, !!e.ghost);
+              }}
+            >
+              {e.dir ? collapsed.has(e.path) ? <ChevronRight size={14} /> : <ChevronDown size={14} /> : <span className="tree-pad" />}
+              {e.dir ? <Folder size={14} /> : <File size={14} />}
+              <span className="ellipsis">{name}</span>
+              {e.mark && <span className={`file-mark ${MARK_CLASS[e.mark]}`} title={t(`files.mark.${e.mark}` as any)}>{e.mark}</span>}
+              {e.dir && e.unsavedInside && <span className="file-dot" />}
+            </button>
+          </div>
         );
       })}
     </div>
@@ -126,30 +287,77 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
         <>
           <div className="editor-head">
             {!landscape && (
-              <button className="btn icon" title={t("common.back")} onClick={() => (!dirty || window.confirm(t("files.discard"))) && (setPath(null), setFile(null))}>
+              <button
+                className="btn icon"
+                title={t("common.back")}
+                onClick={async () => {
+                  await saver.current?.flush();
+                  setPath(null);
+                  setFile(null);
+                }}
+              >
                 <ArrowLeft size={16} />
               </button>
             )}
             <span className="ellipsis">{path}</span>
-            {dirty && <span className="muted">● {t("files.unsaved")}</span>}
-            <button className="btn primary" disabled={!dirty} onClick={save}>
-              <Save size={14} /> {t("common.save")}
-            </button>
+            {entry && <span className={`file-mark ${MARK_CLASS[entry.status === "local_only" ? "A" : entry.status === "board_only" ? "D" : "M"]}`}>{t(`files.status.${entry.status}` as any)}</span>}
+            {saver.current?.dirty && <span className="muted small">{t("files.writing")}</span>}
+            {rel !== null && (
+              <button className={`btn icon ${showDiff ? "primary" : ""}`} title={t("files.diff")} disabled={ghost} onClick={() => setShowDiff(!showDiff)}>
+                <GitCompare size={14} />
+              </button>
+            )}
+            {entry && (
+              <>
+                <button className="btn" disabled={!!busy} onClick={() => saveFiles([entry.path])}>
+                  <Upload size={14} /> {t("files.save")}
+                </button>
+                <button className="btn" disabled={!!busy} onClick={() => discardFiles([entry.path])}>
+                  <Undo2 size={14} /> {t("files.dontSave")}
+                </button>
+              </>
+            )}
+            {!ghost && (
+              <>
+                <button className="btn icon" title={t("files.rename")} disabled={!!busy} onClick={() => rename(path)}>
+                  <Pencil size={14} />
+                </button>
+                <button className="btn icon" title={t("files.delete")} disabled={!!busy} onClick={() => remove(path)}>
+                  <Trash2 size={14} />
+                </button>
+              </>
+            )}
           </div>
-          {file?.binary ? <div className="empty">{t("files.binary", { size: file.size ?? 0 })}</div> : <CodeEditor path={path} value={text} onChange={(v) => {
+          {saver.current?.error && <div className="notice error">{translateError(lang, saver.current.error)}</div>}
+          {showDiff ? (
+            <div className="diff-box">
+              <div className="label">{t("files.diffHelp")}</div>
+              <DiffView diff={diff || t("files.noDiff")} />
+            </div>
+          ) : file?.binary ? (
+            <div className="empty">{t("files.binary", { size: file.size ?? 0 })}</div>
+          ) : (
+            <CodeEditor
+              path={path}
+              value={text}
+              onChange={(v) => {
                 live.current.text = v;
                 setText(v);
-              }} />}
+                saver.current?.edit(v);
+              }}
+            />
+          )}
         </>
       ) : (
-        <div className="empty">{t("files.select")}</div>
+        <div className="empty">{t("files.selectFile")}</div>
       )}
     </div>
   );
 
   return (
     <div className="tab-page files">
-      {error && <div className="notice error">{t("common.error", { msg: error })}</div>}
+      {toolbar}
+      {note && <div className={`notice ${note.ok ? "ok" : "error"}`}>{note.text}</div>}
       {landscape ? (
         <div className="files-split">
           {tree}

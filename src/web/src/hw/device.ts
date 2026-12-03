@@ -1,22 +1,41 @@
 /**
  * Browser hardware adapter: Web Serial (REPL + optional data port) and the
  * CIRCUITPY drive through File System Access. Implements the frontend side of
- * the hw RPC (spec「MCP 工具与前后端分工」): serial.write, fs.read_all,
- * fs.plan, fs.apply. Project type and transport differences live only here.
+ * the hw RPC (spec「MCP 工具与前后端分工」): serial.write, fs.read_all and
+ * fs.apply. Project type and transport differences live only here. Also the
+ * connect flow's board-side steps (D51): virtual boards and the CircuitPython
+ * filesystem check.
  */
 import type { Hardware, HardwareCaps, HwSink } from "../adapters/types";
-import { fromBase64, fromUtf8, sha256hex, sleep, toBase64, utf8 } from "./bytes";
-import { hashFiles, hashOnBoard, listFiles, readFile, removeFiles, writeVerified } from "./boardFs";
+import { fromBase64, fromUtf8, sleep, toBase64, utf8 } from "./bytes";
+import { hashOnBoard, listFiles, readFile, removeFiles, writeVerified } from "./boardFs";
 import { cpAutoreloadOff, cpAutoreloadRestore, cpFinishWrite, cpPrepareWrite, cpRecover, type CpWriteState } from "./cpAccess";
 import * as msc from "./msc";
 import { PlotBuffer } from "./plot";
 import { RawRepl } from "./rawRepl";
 import type { EmulatorPins } from "./emulator/link";
 import { PortConn, type SerialLink } from "./serial";
-import { bootOutUid, excluded, plan } from "./syncRules";
+import { bootOutUid, excluded } from "./syncRules";
 import { SerialHistory } from "./serialHistory";
 
 export type PortName = "repl" | "data";
+
+/** What the backend is told about a virtual board (D52): it is never identified. */
+export interface VirtualInfo {
+  id: string;
+  name: string;
+  uid: string;
+  runtime: string;
+  version: string | null;
+  mpy: number | null;
+}
+
+/**
+ * CircuitPython filesystem access found by the connect flow (D51): writable over
+ * serial, the CIRCUITPY drive, the runtime switch (D20, fallback), or none (the
+ * help page).
+ */
+export type FsMode = "serial" | "msc" | "switch" | "none";
 
 const SYNC_START = "\r\n[boady: syncing files…]\r\n";
 const SYNC_END = "[boady: sync finished]\r\n";
@@ -54,7 +73,12 @@ export class DeviceManager implements Hardware {
   driveOk = false; // permission granted for the stored handle
   busy: string | null = null;
   error: string | null = null;
+  /** the connected virtual board, or null */
+  virtual: VirtualInfo | null = null;
+  /** CircuitPython: how files reach the board (null: not checked yet) */
+  fsMode: FsMode | null = null;
   private chosen: SerialPort[] = [];
+  private started = false;
 
   private sink: HwSink | null = null;
   private tap: RawRepl | null = null;
@@ -86,7 +110,10 @@ export class DeviceManager implements Hardware {
     this.sink = sink;
   }
 
+  /** Start once the app may connect boards (after the login, D51): auto-connects a granted board. */
   async init(): Promise<void> {
+    if (this.started) return;
+    this.started = true;
     // best effort only (IndexedDB may not finish while the page goes away); the emulator also
     // saves after every flash write
     window.addEventListener("pagehide", () => {
@@ -103,26 +130,19 @@ export class DeviceManager implements Hardware {
     await this.autoConnect();
   }
 
-  /** A test project uses only its emulator: drop a real board that auto-connected before the project was known (D40). */
-  onState(): void {
-    const project = this.sink?.state()?.project;
-    if (!this.attached) return;
-    if (this.emulated) {
-      // an emulator is one test project's board: never carried over to another project
-      if (this.emulated.project && this.emulated.project !== project?.id) void this.disconnect(false);
-    } else if (project?.board === "rp2040js") void this.disconnect(false);
-  }
-
   /** Called after the backend accepted the hello: (re)announce the board. */
   onConnected(): void {
-    if (this.conns.repl) this.announce();
+    if (this.conns.repl) {
+      this.announce();
+      if (this.fsMode && this.fsMode !== "none") this.sink?.send({ type: "device.update", fs: this.fsMode });
+    }
   }
 
   get attached(): boolean {
     return !!this.conns.repl;
   }
 
-  /** The testing-only emulator, if that is what is connected. */
+  /** The emulated Pico of a virtual board, if that is what is connected. */
   get emulated(): SerialLink["emulated"] {
     return this.conns.repl?.emulated;
   }
@@ -134,28 +154,91 @@ export class DeviceManager implements Hardware {
   }
 
   /**
-   * Use an emulated Pico as the board (testing only, D36). It goes through the
-   * same path as a real port: identification, sync, console and plot.
+   * Use a virtual board (D52). It goes through the same path as a real port (save,
+   * console, plot) but is not identified: ``info`` is announced as it is. An uploaded
+   * firmware's version is unknown until its first start: it is read from the board
+   * here (``sys.implementation``) and returned, for the caller to keep.
    */
-  async connectEmulator(link: SerialLink): Promise<void> {
+  async connectEmulator(link: SerialLink, info: VirtualInfo): Promise<VirtualInfo> {
     await this.disconnect(true);
     this.chosen = [];
     this.conns = { repl: link };
     link.onData = (b) => this.onData("repl", b);
     link.onLost = () => this.disconnect(false);
     this.error = null;
+    if (!info.version) {
+      try {
+        const found = await this.probeImplementation();
+        if (found.runtime !== info.runtime) throw new Error(`uf2_runtime_mismatch: ${found.runtime}`);
+        info = { ...info, version: found.version, mpy: found.mpy };
+      } catch (e) {
+        await this.disconnect(true);
+        throw e;
+      }
+    }
+    this.virtual = info;
     this.announce();
     this.bump();
+    return info;
+  }
+
+  /** Runtime, version and .mpy version of the firmware, over the raw REPL. */
+  private async probeImplementation(): Promise<{ runtime: string; version: string; mpy: number | null }> {
+    const out = await this.exclusive(() =>
+      this.rawSession(AbortSignal.timeout(30000), (r) =>
+        r.exec("import sys\nv=sys.implementation\nprint(v.name, '.'.join(str(x) for x in v.version[:3]), getattr(v, '_mpy', 0) & 0xff)"),
+      ),
+    );
+    const [runtime, version, mpy] = out.trim().split(/\s+/);
+    if (!runtime || !version) throw new Error(`identify_failed: ${out.trim()}`);
+    return { runtime, version, mpy: Number(mpy) || null };
   }
 
   private announce() {
     const repl = this.conns.repl!;
     const info = repl.info;
+    const v = this.virtual;
     this.sink?.send({
       type: "device.attached",
-      usb: { vid: info.vid ?? null, pid: info.pid ?? null, msc: null, ...(repl.emulated ? { emulator: repl.emulated } : {}) },
+      usb: { vid: info.vid ?? null, pid: info.pid ?? null, msc: null },
       ports: (Object.keys(this.conns) as PortName[]).filter((p) => this.conns[p]),
+      ...(repl.emulated && v ? { virtual: { id: v.id, uid: v.uid, runtime: v.runtime, version: v.version, mpy: v.mpy } } : {}),
     });
+  }
+
+  /** Identification failed: try again with the same board. */
+  retryIdentify(): void {
+    if (this.conns.repl) this.announce();
+  }
+
+  // ---- connect flow: CircuitPython filesystem (D51) ----
+  /** ``storage.getmount('/').readonly`` and whether the runtime switch (D20) exists. */
+  async checkFs(): Promise<{ readonly: boolean; canSwitch: boolean }> {
+    const out = await this.exclusive(() =>
+      this.rawSession(AbortSignal.timeout(30000), (r) =>
+        r.exec("import storage\nprint(storage.getmount('/').readonly, hasattr(storage, 'unsafe_disable_usb_drive'))"),
+      ),
+    );
+    const [ro, sw] = out.trim().split(/\s+/);
+    if (ro !== "True" && ro !== "False") throw new Error(`fs_check_failed: ${out.trim()}`);
+    return { readonly: ro === "True", canSwitch: sw === "True" };
+  }
+
+  /** Record the filesystem access; the backend is told (except "none"). */
+  setFs(mode: FsMode | null): void {
+    this.fsMode = mode;
+    if (mode && mode !== "none") this.sink?.send({ type: "device.update", fs: mode });
+    this.bump();
+  }
+
+  /** The chosen CIRCUITPY drive is this board's (its boot_out.txt names the identified UID). */
+  async driveMatches(): Promise<boolean> {
+    const uid = this.sink?.state()?.device.uid;
+    if (!this.drive || !uid) return false;
+    this.driveOk = await msc.hasPermission(this.drive).catch(() => false);
+    if (!this.driveOk) return false;
+    const found = bootOutUid((await msc.readText(this.drive, "boot_out.txt").catch(() => null)) ?? "");
+    return !!found && found === uid;
   }
 
   /** User gesture: pick the board's port. */
@@ -192,8 +275,6 @@ export class DeviceManager implements Hardware {
 
   async autoConnect(): Promise<void> {
     if (this.attached || this.connecting || !this.caps.serial) return;
-    // a test project uses only its emulator; real boards never connect alongside it (D40)
-    if (this.sink?.state()?.project?.board === "rp2040js") return;
     this.connecting = true;
     try {
       const group = choosePorts(await navigator.serial.getPorts(), this.chosen);
@@ -243,6 +324,8 @@ export class DeviceManager implements Hardware {
     if (!conns.length) return;
     this.conns = {};
     this.tap = null;
+    this.virtual = null;
+    this.fsMode = null;
     for (const c of conns) await c.close();
     if (!silent || this.sink) this.sink?.send({ type: "device.detached" });
     this.bump();
@@ -299,7 +382,8 @@ export class DeviceManager implements Hardware {
 
   /** MicroPython mounts a read-only ROMFS at /rom on some ports; it is not part of the board's files. */
   private skip(): string[] {
-    return this.sink?.state()?.project?.type === "micropython" ? ["/rom"] : [];
+    const st = this.sink?.state();
+    return (st?.project?.type ?? st?.device.runtime) === "micropython" ? ["/rom"] : [];
   }
 
   private port(name: PortName): SerialLink {
@@ -408,8 +492,6 @@ export class DeviceManager implements Hardware {
       }
       case "fs.read_all":
         return this.readAll(signal, params.known);
-      case "fs.plan":
-        return this.planSync(params.manifest || {}, signal);
       case "fs.apply":
         return this.apply(params.files || {}, params.delete || [], signal);
       default:
@@ -437,27 +519,12 @@ export class DeviceManager implements Hardware {
       const check = known ? paths.filter((p) => typeof known[p] === "string") : [];
       const hashes = check.length ? await hashOnBoard(r, check) : null; // null: no hashlib, read everything
       for (const p of paths) {
-        if (hashes && known && hashes[p] === known[p]) same.push(p);
+        // only a file the mirror knows can be "same" (a new file has no known hash: undefined === undefined)
+        if (hashes && known && typeof known[p] === "string" && hashes[p] === known[p]) same.push(p);
         else files[p] = toBase64(await readFile(r, p));
       }
     });
     return { files, same, channel: "serial" };
-  }
-
-  private async planSync(manifest: Record<string, string>, signal: AbortSignal) {
-    const board: Record<string, string> = {};
-    if ((await this.pickChannel()) === "msc") {
-      for (const [p, f] of await msc.walk(this.drive!)) {
-        if (signal.aborted) throw new Error("cancelled");
-        board[p] = await sha256hex(await msc.readBytes(f));
-      }
-    } else {
-      await this.withRaw(signal, async (r) => {
-        const paths = (await listFiles(r, this.skip())).map((e) => e.path).filter((p) => !excluded(p));
-        Object.assign(board, await hashFiles(r, paths));
-      });
-    }
-    return plan(manifest, board);
   }
 
   private async apply(files: Record<string, string>, del: string[], signal: AbortSignal) {

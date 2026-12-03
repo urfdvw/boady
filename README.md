@@ -4,11 +4,11 @@ Your microcontroller coding buddy.
 
 boady lets you do agent coding for **CircuitPython** and **MicroPython** boards with Claude Code, from a computer or an Android phone. Claude Code runs in a small backend on your own device and signs in with your Claude subscription (no API key). The web frontend shows the conversation and, in later releases, talks to your board over USB.
 
-> Status: phase 3 of 5 — chat, files, git, settings, and CircuitPython and MicroPython boards over USB in desktop Chrome (serial console, sync, plotter, libraries). The Android app comes in phases 4–5. See `Specs/additional_specs.md`.
+> Status: phase 3 of 5 — chat, files, git, settings, CircuitPython and MicroPython boards over USB in desktop Chrome (serial console, saving to the board, plotter, libraries) and virtual boards in the browser. The Android app comes in phases 4–5. See `Specs/additional_specs.md`.
 
 ## Install (computer)
 
-Requirements: Python 3.10+, git, and a working [Claude Code](https://docs.claude.com/en/docs/claude-code) CLI that is logged in (`claude` on your PATH). `gh` is optional, for creating GitHub repositories.
+Requirements: Python 3.10+, git, and the [Claude Code](https://docs.claude.com/en/docs/claude-code) CLI (`claude` on your PATH; boady can log it in for you). `gh` is optional, for creating GitHub repositories.
 
 ```bash
 git clone https://github.com/urfdvw/boady.git
@@ -26,30 +26,44 @@ python run.py
 
 ## Using boady
 
-- **Projects page**: create a project (name + CircuitPython or MicroPython, optionally a private GitHub repo), clone an existing repository (boady adds the project documents below that it lacks, without touching existing files or code; they show up as uncommitted changes), open or delete projects. Each project is a git repository under `~/.boady/projects/` with this layout:
+### Start: log in, then connect a board
 
-  ```
-  <project>/
-  ├── src/        # goes to the board (code.py / main.py, lib/, CIRCUIT.md)
-  ├── boady.json  # project type (fixed at creation) and board kind: "usb" or "rp2040js" (emulator), fixed at the first connection
-  ├── CLAUDE.md   # references and general way of working
-  ├── DESIGN.md   # goals and architecture
-  └── README.md
-  ```
+1. **Log in to Claude** (first start only). If Claude Code is not logged in, boady shows a login page: **Sign in** opens the Claude authorization link; paste the code it gives you back into boady. You can also paste a long-lived token from `claude setup-token`. Settings → **Sign in again** reopens this page.
+2. **Connect a board.** Every start begins here; there is no project without a board.
+   - **Real board** (desktop Chrome): pick its serial port. A board you picked before is connected automatically when it is plugged in. boady identifies the board in the background (UID, runtime, firmware).
+   - **Virtual board**: an emulated Raspberry Pi Pico in this browser. The list lets you create one (a name, and built-in CircuitPython, built-in MicroPython, or your own RP2040 UF2 file with its runtime) and delete one. Each virtual board has its own machine ID and its own files, kept in the browser; it never changes firmware (delete it and create a new one). Virtual boards have no real pins, no CIRCUITPY drive and run slower than a real Pico.
+   - **CircuitPython filesystem.** CircuitPython normally lets only the computer write its files (the CIRCUITPY drive). boady checks and then:
+     - the serial filesystem is enabled (`storage.remount("/", readonly=False)` in `boot.py`): nothing to do;
+     - otherwise, on a real board, choose the CIRCUITPY drive (boady checks it belongs to this board); **Without the drive** makes boady switch the drive off for a moment on every save, when the firmware supports it;
+     - neither is possible (older firmware): a help page shows the `boot.py` lines; edit it, hard-reset the board and press **Reconnect**.
+3. **Project.** A board bound to one project opens it. Otherwise the projects page lists your projects (those of the board's runtime can be opened; opening one binds it to this board), **New project** (the type is the board's runtime; optionally a private GitHub repository) and **Clone a repository** (only boady projects with the board's runtime). Right after creating or cloning, boady asks once how to make project and board equal: **Board → local**, **Local → board**, or **Not now**.
 
-- **Tabs**: Chat, Files, Version, Serial, Plot, Library, Device, Emulator (test projects only), Settings. Click a tab to open it; on a computer Ctrl/Cmd-click opens the two most recently used tabs side by side; on a touch screen press two tabs with two fingers. Landscape puts the tab bar on top and splits left/right; portrait puts it on the left and splits top/bottom.
-- **Chat**: Claude edits the project mirror. Reading and editing inside the project is automatic; anything outside the project, git commands that change history, and uploads to the board ask for your approval in the chat. Stop a turn with the stop button.
-- **Version**: see changed files and their diff, commit, reset one file or everything, push (or create a GitHub repo). boady never commits or pushes on its own.
-- **Connecting a board** (desktop Chrome): Device tab → **Connect board** and pick the board's serial port. boady asks Claude to identify the board (UID, runtime, firmware), opens the project bound to that board (or asks you to choose / create one), and pulls the board's files into `src/` — they show up as changes in the Version tab for you to commit or reset. If `src/` has uncommitted edits you are asked first.
-  - CircuitPython data port: after enabling it in `boot.py`, click **Add data port** and pick the second interface.
-  - CircuitPython drive: click **Choose CIRCUITPY drive** once; syncs then go through the mounted drive instead of the serial port.
-- **Syncing**: editing never touches the board. Use **Sync to board** in the Device tab, or let Claude call `sync_to_device` (it asks for approval). Only changed files are written; files missing from `src/` are deleted on the board.
-- **Serial**: REPL (and data) console; type directly in the terminal. Below it the REPL keys for phones: Ctrl-C stop, Ctrl-D soft reset, Ctrl-E paste mode, Ctrl-A raw REPL, Ctrl-B normal REPL, and Clear (the row scrolls sideways when it does not fit). Read-only while Claude is using the port or a sync runs.
+If the board goes away while you work, a connect screen covers the app; the project, the conversation and Claude's current turn carry on. Connecting the same board again continues; another board closes the project.
+
+Each project is a git repository under `~/.boady/projects/`:
+
+```
+<project>/
+├── src/        # goes to the board (code.py / main.py, lib/, CIRCUIT.md)
+├── boady.json  # project type: "circuitpython" or "micropython"
+├── CLAUDE.md   # references and general way of working
+├── DESIGN.md   # goals and architecture
+└── README.md
+```
+
+### Tabs
+
+Chat, Files, Version, Serial, Plot, Library, Device, Emulator (virtual boards only), Settings. Click a tab to open it; on a computer Ctrl/Cmd-click opens the two most recently used tabs side by side; on a touch screen press two tabs with two fingers. Landscape puts the tab bar on top and splits left/right; portrait puts it on the left and splits top/bottom.
+
+- **Files**: the project files, edited directly — there is no save button for your computer's copy: typing is written within half a second, and edits by Claude or other programs show up live. boady keeps a copy of what is on the board; files under `src/` that differ from the board are *unsaved* and marked like git: **A** (green) only in the project, **D** (red, in italics) only on the board, **M** (yellow) different. **Save** writes the checked files (or the open one) to the board — a file only on the board is deleted there. **Don't save** takes the board's version back into the project — a file only in the project is deleted. The diff button compares a file with the board; **Refresh** reads the board again (for files the board's program wrote).
+- **Chat**: Claude works in the project. The switch at the top sets what it may do on its own: **Write-protect** (default) asks you before Claude saves to the board; **Fully automatic** never asks. Anything outside the project is refused at both levels. Stop a turn with the stop button.
+- **Version**: the project's git changes with diffs and the history. **Commit** (or **Commit and push** when there is a remote) — leave the message empty and Claude writes it. **Pull** with a remote, **Publish to GitHub** without one. boady never commits or pushes on its own.
+- **Serial**: REPL (and data) console; type directly in the terminal. Below it the REPL keys for phones: Ctrl-C stop, Ctrl-D soft reset, Ctrl-E paste mode, Ctrl-A raw REPL, Ctrl-B normal REPL, and Clear. Read-only while Claude is using the port or a save runs.
 - **Plot**: prints like `(1.2, 3.4)` on the REPL become live curves (Mu editor convention).
-- **Library**: CircuitPython uses circup (bundle names); MicroPython uses mip (micropython-lib names, `github:org/repo` or a URL). Libraries are installed into `src/lib` and reach the board with the next sync.
-- **Test projects (emulator)**: no board at hand? In the Device tab of a project that has never been connected, choose **Connect emulator (test project)**: a virtual Raspberry Pi Pico (Wokwi's rp2040js) runs the official MicroPython or CircuitPython firmware in the browser. The first connection decides for good — the project is now a test project (`"board": "rp2040js"` in `boady.json`), and **Connect board** always brings back its own virtual board (own files and UID, kept in the browser). Real projects (`"board": "usb"`) never use the emulator. The emulator has no real pins, no CIRCUITPY drive and runs slower than a real Pico; **Reset emulator storage** erases its files.
-  - **Emulator tab** (test projects only): the Pico with a virtual LED and button on every GPIO. LEDs behave like real LEDs (lit only while the pin is driven to their lighting level; the on-board LED is GP25 → resistor → LED → GND as on a real Pico); holding a button (or switching it on) drives the pin low or high, releasing it leaves the pin to its pull resistor. Tap a pin name to choose push button or switch, the level it drives, and whether its LED is wired to GND (lights on high) or to 3V3 (lights on low). Pinch (touch) or Ctrl+wheel (computer) to zoom, drag to move.
-- **Settings**: language (English / 中文), account status, pairing code reset, project list.
+- **Library**: CircuitPython uses circup (bundle names); MicroPython uses mip (micropython-lib names, `github:org/repo` or a URL). Libraries are installed into `src/lib` and reach the board when you save.
+- **Device**: the board (real or virtual), UID, runtime, firmware, filesystem access, channel, when the board was last read and how many files are unsaved; **Read board**, **Save all**, **Add data port** (CircuitPython: after enabling it in `boot.py`, pick the second interface), **Disconnect**.
+- **Emulator** (virtual boards): the Pico with a virtual LED and button on every GPIO. LEDs behave like real LEDs (lit only while the pin is driven to their lighting level; the on-board LED is GP25 → resistor → LED → GND as on a real Pico); holding a button (or switching it on) drives the pin low or high, releasing it leaves the pin to its pull resistor. Tap a pin name to choose push button or switch, the level it drives, and whether its LED is wired to GND or to 3V3; the settings belong to the virtual board. Pinch (touch) or Ctrl+wheel (computer) to zoom, drag to move.
+- **Settings**: language (English / 中文), Claude account (sign in again), pairing code reset, project list.
 
 Your conversation is tied to the project: closing the browser or restarting the backend resumes the same Claude session.
 

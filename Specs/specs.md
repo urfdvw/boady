@@ -551,7 +551,7 @@ boady/
 | 第四阶段：Termux | 一行安装脚本、前端内的 Claude 与 GitHub 登录、保活引导 | 与第五阶段合并验收 | 手机 + 板子 |
 | 第五阶段：APK | 原生外壳 + WebView、前台服务、串口 shim、RUN\_COMMAND 启停、对话角标 | 第四、五阶段合并验收，同时测试 APK 前端与 Termux 后端：在 Pixel 10 Pro 上从零安装，用 APK 跑通第二阶段的闭环；切到后台后 agent 仍能完成同步与测试 | 手机 + 板子 |
 
-文件工作流、权限、项目工作流三项重设计（2026-11-29 至 2026-12-02）按 `Specs/handoff_files_and_permissions.md` 与 `Specs/handoff_project_workflow.md` 实施。
+文件工作流、权限、项目工作流三项重设计（2026-11-29 至 2026-12-02）按 `Specs/handoff_files_and_permissions.md` 与 `Specs/handoff_project_workflow.md` 实施，已于 2026-12-03 完成（实施中的决定见 `additional_specs.md` D53–D61）。
 
 未来路线的各项（集成 Linux、BLE 与 WiFi 连接）不在本次范围内。
 

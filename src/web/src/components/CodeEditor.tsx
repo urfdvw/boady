@@ -10,6 +10,16 @@ interface Props {
   onChange(text: string): void;
 }
 
+/** The smallest single replacement turning ``a`` into ``b`` (common prefix and suffix kept). */
+export function minimalChange(a: string, b: string): { from: number; to: number; insert: string } {
+  let p = 0;
+  const max = Math.min(a.length, b.length);
+  while (p < max && a.charCodeAt(p) === b.charCodeAt(p)) p++;
+  let s = 0;
+  while (s < max - p && a.charCodeAt(a.length - 1 - s) === b.charCodeAt(b.length - 1 - s)) s++;
+  return { from: p, to: a.length - s, insert: b.slice(p, b.length - s) };
+}
+
 const dark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches;
 
 /** CodeMirror 6 editor; Python highlighting for .py files. */
@@ -39,8 +49,10 @@ export function CodeEditor({ path, value, onChange }: Props) {
 
   useEffect(() => {
     const v = view.current;
-    if (v && v.state.doc.toString() !== value) {
-      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } });
+    const old = v?.state.doc.toString();
+    if (v && old !== undefined && old !== value) {
+      // replace only the part that differs: the cursor and selection map through it
+      v.dispatch({ changes: minimalChange(old, value) });
     }
   }, [value]);
 

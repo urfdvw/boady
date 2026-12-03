@@ -11,11 +11,11 @@ Technical and design decisions made during implementation (spec「交接说明�
 | Phase 2: CircuitPython | Runs on real hardware (Master, 2026-11-24, Seeed XIAO nRF52840 Sense, CircuitPython 10.2.0). Master has UI-detail complaints, to be handled in a usability pass before the APK. |
 | Phase 3: MicroPython | Implemented; automated tests pass; a real `mip` install from micropython.org into a mirror works. **Acceptance on a MicroPython board not done** — needs Master (checklist below). |
 | Usability pass | Next, before the APK (Master, 2026-11-24). |
-| Emulator (D36) | Implemented and verified on both firmwares, in Node tests, with real Claude end to end, and in headless Chrome. |
+| Emulator (D36; virtual boards since D52) | Implemented and verified on both firmwares, in Node tests, with real Claude end to end, and in headless Chrome. |
 | Emulator tab (D42) | Implemented: GPIO levels and button input tested on both firmwares; tab lifecycle, switches and options tested in happy-dom; checked in headless Chrome. Pinch zoom on a real touch screen not tried yet (manual checklist items 8–9). |
 | Clone documents (D44) | Implemented and tested. |
-| File workflow & permissions (D49, D50) | Spec updated 2026-12-01; implementation handoff in `Specs/handoff_files_and_permissions.md`; implementation waits until the project workflow is designed. |
-| Project workflow & virtual boards (D51, D52) | Spec updated 2026-12-02; implementation handoff in `Specs/handoff_project_workflow.md`; to be implemented together with the file workflow handoff. |
+| File workflow & permissions (D49, D50) | **Implemented 2026-12-03** (handoff `Specs/handoff_files_and_permissions.md`, decisions D53–D57): backend and frontend tests pass; end to end with a virtual board and real Claude on both firmwares; UI checked in headless Chromium. Real-board checks: checklists below. |
+| Project workflow & virtual boards (D51, D52) | **Implemented 2026-12-03** together with the file workflow (handoff `Specs/handoff_project_workflow.md`, decisions D58–D61); same verification. Real-board checks: "Project workflow manual checklist" below. |
 | Phase 4–5 | Not started. |
 
 Phase 1 does not depend on any pre-check result (desktop, no hardware), so it was built first.
@@ -203,6 +203,24 @@ Phase 1 does not depend on any pre-check result (desktop, no hardware), so it wa
 
 **D52 — Virtual boards (Master, 2026-12-02; merged into specs.md).** Created and deleted outside projects, from the virtual board list in the connect flow. Each gets a random machine ID (its UID) and is flashed once at creation with boady's built-in CircuitPython or MicroPython, or a user UF2 (checked for UF2 format and the RP2040 family id); no re-flashing — delete and create again. Separate filesystems; stored in the frontend's IndexedDB keyed by board id; pin LED/button settings belong to the board; the Emulator tab shows while a virtual board is connected. *Amended (Master, 2026-12-03):* virtual boards are not identified — UID, runtime and firmware version are known from creation (a user UF2 is labelled CircuitPython or MicroPython by the user when uploaded). Implementation: `Specs/handoff_project_workflow.md`.
 
+**D53 — Mirror storage and staleness (implementation, 2026-12-03).** The mirror is content-addressed under `$BOADY_HOME/mirrors/<project_id>/` (`blobs/<sha256>` + `meta.json` mapping board paths to hashes, plus the board UID it was read from and whether the read was complete). Board paths never become host file names there, so case, Unicode normalization and links only matter when files are written into `src/` (discard). The mirror is *stale* when the last full read did not finish or was made from another board; the Files tab shows a stale pill and the agent's save and diff tools refuse with `refresh_needed` until the board is read again. The old baseline files (`$BOADY_HOME/sync/*.json`) and the pull into `src/` on connect are gone (no migration, D51).
+
+**D54 — Reading the board sends only what changed (implementation).** `board.refresh` / `refresh_from_device` / the read on connect send `fs.read_all {known}` (board path → mirror hash); the frontend hashes each board file and returns the contents only of files whose hash differs, listing the others under `same`. A path missing from `known` is never "same" (the e2e run found a file written by the board's program dropped from the mirror because `undefined === undefined`; fixed with a test). A debug log line in `refresh_mirror` (`boady.tools`, `-v`) lists what was read and what was the same.
+
+**D55 — Seamless UI ↔ local git (implementation).** A watcher polls the project directory every 0.5 s and sends `files.changed {paths}` and a new state when anything changed (agent edits, edits outside boady). A file action from the page (`file.create/delete/rename/write`) pushes a state at once even when the scan sees no net change — the e2e run found that a file created and deleted between two scans left the page with a stale tree (fixed with a regression test in `test_server.py`).
+
+**D56 — Files tab editing (implementation).** No Save button for the local copy: the editor writes 400 ms after the last keystroke (`AutoSaver`) and on leaving the file. When the file changes on disk, content equal to what the editor wrote or is writing is an echo and ignored; other content replaces the editor text unless the user has typing not yet written, in which case the editor's write lands last ("the later writer wins", D49). Replacing applies only the changed middle part to CodeMirror, so the cursor stays. Marks (git style) only under `src/`: A green = local only, D red = board only (shown as an italic ghost row that opens the board's version and diff only), M yellow = differs; a directory holding unsaved files gets a dot. Save / Don't save act on the checked files (select-all in the toolbar) or on the open file. Directories sort first at every level, then names case-insensitively.
+
+**D57 — Version tab and agent permissions in the UI (implementation).** The commit button reads "Commit and push" with a remote and "Commit" without; an empty message is written by Claude (shown while it runs). Pull with a remote, "Publish to GitHub" (confirmed) without. No reset. The Chat header has the two-level switch (write-protect / fully automatic, `project.set_permission`); the only approval card left is the agent's save, listing its paths or "every unsaved file".
+
+**D58 — Login page (implementation of D51's login).** The app shows a spinner until the backend reports the Claude status, then the login page if not logged in. "Sign in" runs `claude setup-token` in a pseudo-terminal: the authorization link is shown, the user pastes the code back, the printed token is saved (mode 600) and passed to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN`. A long-lived token can be pasted directly instead. Settings → "Sign in again" opens the same page inside the tab. Not tested with a real account in this environment (the cloud session was already logged in): real-hardware checklist item.
+
+**D59 — Virtual board storage (implementation of D52).** IndexedDB database `boady-virtual-boards` with stores `boards` (id, name, runtime, firmware `builtin` or `uf2` with a label, UID = 16 random hex digits, version, mpy version, created), `flash` (per board id) and `firmware` (a user UF2, per board id). Built-in firmware versions are recorded at creation (MicroPython 1.29.0, CircuitPython 10.3.2, mpy 6). A user UF2 is checked for the UF2 magic numbers and, when the family flag is set, the RP2040 family id `0xe48bff56` (`not_uf2` / `not_rp2040`); its version is unknown at creation and is read on the first connection from `sys.implementation` over the raw REPL (no Claude call); a runtime other than the user's label refuses the board (`uf2_runtime_mismatch`). Pin LED/button settings are kept in `localStorage` under `boady.emulatorParts.<boardId>` and removed with the board. The list (and its delete button) is shown only while no board is connected, so a running board is never deleted. The old per-project emulator storage is not read.
+
+**D60 — Connect flow details (implementation of D51).** The CircuitPython check is one raw-REPL command printing `storage.getmount('/').readonly` and `hasattr(storage, 'unsafe_disable_usb_drive')`. Writable → serial; read-only on a real board → if a previously chosen drive's `boot_out.txt` names this board, MSC at once, otherwise the drive step ("Choose drive", or "Without the drive" → the runtime switch when available, else the help page); read-only on a virtual board → the runtime switch, else the help page. The chosen access reaches the backend as `device.update {fs}` (`serial` / `msc` / `switch`); the help page's "Reconnect" disconnects so the user can fix `boot.py` and connect again. A real board that was granted before is connected automatically at start and when plugged in (Web Serial `getPorts` / `connect`); identification of real boards stays hidden behind "Connecting…", with "Try again" and "Disconnect" when it fails.
+
+**D61 — Connect screen wording and the overlay (implementation).** Without an open project the connect screen is a full page. With a project open it covers the tabs, which stay mounted (chat, editor state, the running turn). It says "The board was disconnected" only after a board was ready in this page; a page opened (or reloaded) while the backend has a project open but no board says "Connect a board" and names the open project. After the board is ready, a new or cloned project shows the one first-sync question (board → local, local → board, not now).
+
 ## Pre-check checklist (needs Master)
 
 Record each result below. If any step fails, stop and report before phase 2. (Results: see the next section.)
@@ -248,49 +266,62 @@ Record each result below. If any step fails, stop and report before phase 2. (Re
 10. Settings → 中文: all UI text switches; reload keeps it.
 11. Settings → Reset pairing code: the page keeps working; a different browser needs the new code.
 
-## Phase 2 manual test checklist (desktop Chrome + CircuitPython board)
+## Phase 2 manual test checklist (desktop Chrome + CircuitPython board; rewritten for D49–D61)
 
-> Describes the behaviour before D49/D50; rewritten together with the handoff implementation (pull into `src/`, approval cards and reset steps change).
+Use a board with native USB (e.g. QT Py RP2040, Feather ESP32-S3) running CircuitPython 9.x or later. Start the backend with `python run.py`, open the link in desktop Chrome, log in (see the project workflow checklist).
 
-Use a board with native USB (e.g. QT Py RP2040, Feather ESP32-S3) running a recent CircuitPython 9.x. Start the backend with `python run.py` and open the link in desktop Chrome.
-
-1. **Connect.** Create a CircuitPython project, open the Device tab, click "Connect board" and pick the board. Status shows "Identifying…", then UID / runtime / firmware. The UID must equal the `UID:` line of `boot_out.txt`.
-2. **Pull on connect.** The chat shows "Pulled the board files into src/…"; Version tab lists the board's files as changes against the skeleton. Commit them.
-3. **Dirty mirror.** Edit `src/code.py` in the Files tab without committing, click "Pull from board": an approval card lists `src/code.py`; Deny keeps your edit; Allow overwrites it.
-4. **Serial sync (no drive chosen).** Ask Claude to change `code.py` to print a counter every second and sync it. Expect: the drive disappears from the computer for a few seconds, comes back writable, the board soft-reloads, Claude reads the output.
-5. **Closed loop.** Ask Claude to introduce a bug on purpose, sync, read the Traceback and fix it. This is the spec's acceptance loop.
-6. **MSC channel.** Device tab → "Choose CIRCUITPY drive" and pick the mounted drive. Ask Claude to sync again: channel shows `msc`, the drive does not disappear, the program stays stopped until Claude sends Ctrl-D. Check that `code.py` runs the new content (D21 cache risk).
-7. **Data port.** Add `import usb_cdc; usb_cdc.enable(console=True, data=True)` to `boot.py`, sync, hard-reset the board. Click "Add data port" and pick the second interface. The Serial tab shows REPL and Data; a program writing to `usb_cdc.data` appears under Data; Claude can use `read_data`.
-8. **Console lock.** While Claude writes to the REPL, the terminal does not take typing and the REPL keys (Ctrl-C/D/E/A/B) are disabled, with the read-only notice; Clear still works. Everything unlocks at the end of the turn.
-9. **Plot.** Run `while True: print((time.monotonic() % 5, math.sin(time.monotonic())))` with a short sleep: two curves scroll; Pause/Resume and Clear work.
-10. **Libraries.** Library tab: search `bme280`, install, see it in `src/lib` and in the Version tab; update all; remove. Sync to the board.
-11. **Reconnect.** Unplug and replug the board (Chrome reconnects automatically to a granted port): the same project opens and the conversation continues. With two projects bound to the same board, the project page asks which one.
-12. **Runtime mismatch.** Create a MicroPython project and connect the CircuitPython board: everything stops and the project page explains the mismatch.
-13. **Old firmware (optional).** On CircuitPython 8.x without `unsafe_disable_usb_drive`, a serial sync fails with the "upgrade or boot.py" message.
+1. **Connect.** Connect screen → Real board → pick the port. "Connecting…" while the board is identified (hidden), then the filesystem step (see the project workflow checklist). Device tab: UID equals the `UID:` line of `boot_out.txt`; runtime, firmware, filesystem access and channel are shown.
+2. **Board read, nothing pulled.** After connecting, the Files tab shows the differences between `src/` and the board as marks (A green, D red ghost rows, M yellow); `src/` itself is unchanged and the Version tab shows no new changes. `boot_out.txt` never appears as unsaved.
+3. **Editing.** Open `src/code.py`, type: the file on disk changes within a second (no save button for local); the mark turns M. Ask Claude to edit the same file: the editor shows the new text without losing the cursor.
+4. **Save, write-protect.** Chat header on "Write-protect". Ask Claude to make `code.py` print a counter every second and save it: one approval card lists the paths; Allow → the board runs it, Claude reads the output. Deny → nothing is written, the file stays unsaved.
+5. **Save, fully automatic.** Switch to "Fully automatic" and repeat with another change: no card at all. Switch back; reload the page: the level is remembered for the project.
+6. **Closed loop.** Ask Claude to introduce a bug on purpose, save, read the Traceback and fix it.
+7. **Board-written file.** Run a program that writes `log.txt` on the board (needs a writable filesystem). Files → Refresh: `log.txt` appears as D (board only). Select it → Don't save: it is written into `src/` and the Version tab lists it. Delete it in the Files tab → it shows D again → Save: it is deleted on the board.
+8. **Multi-select.** Change three files; tick two and Save: only those two are written; select-all → Don't save (confirm): the rest are restored from the board's copy.
+9. **MSC channel.** With the drive chosen (filesystem step), save again: channel `msc`, the drive does not disappear; `code.py` runs the new content (D21 cache risk).
+10. **Runtime switch (fallback).** Connect with "Without the drive" on a read-only board: saves switch the drive off for a few seconds and the board soft-reloads.
+11. **Data port.** Add `import usb_cdc; usb_cdc.enable(console=True, data=True)` to `boot.py`, save, hard-reset. Device tab → Add data port, pick the second interface; Serial shows REPL and Data; Claude can use `read_data`.
+12. **Console lock.** While Claude writes to the REPL, the terminal and REPL keys are read-only with a notice; Clear still works.
+13. **Plot.** `while True: print((time.monotonic() % 5, math.sin(time.monotonic())))` with a short sleep: two curves; Pause/Resume and Clear work.
+14. **Libraries.** Library tab: search `bme280`, install, see it in `src/lib` (marked A), update all, remove. Save.
+15. **Version tab.** Commit with a typed message; then with an empty message (Claude writes it). Without a remote: Publish to GitHub (confirm) creates a private repo and pushes; with a remote the button is Commit and push, and Pull works.
 
 ## Phase 3 manual test checklist (desktop Chrome + MicroPython board)
 
 Use a native-USB board (e.g. Raspberry Pi Pico / Pico W) and, if available, an ESP32 dev board with a CP210x / CH34x USB-serial chip.
 
-1. Create a MicroPython project; Device tab → Connect board. UID (`machine.unique_id()`), runtime `micropython`, firmware version appear; the board files are pulled into `src/` (no `/rom`, no `.boady_id`).
+1. Connect screen → Real board, pick the MicroPython board; no filesystem step. Device tab: UID (`machine.unique_id()`), runtime `micropython`, firmware version. Create a project: its type is MicroPython; answer the first-sync question "Board → local": the board files land in `src/` (no `/rom`, no `.boady_id`).
 2. ESP32 with a USB-serial chip: connecting must **not** reset the board (watch for a boot banner in the Serial tab right after connecting).
-3. Ask Claude to change `main.py` to blink the LED and print a counter, sync it and test it. Claude soft-resets (`\x03`, `\x04`) and reads the output. Then the closed loop: an intentional bug, Traceback, fix.
+3. Ask Claude to change `main.py` to blink the LED and print a counter, save it and test it. Claude soft-resets (`\x03`, `\x04`) and reads the output. Then the closed loop: an intentional bug, Traceback, fix.
 4. Ask Claude to try a function in RAM first (raw REPL) before writing it into the code.
 5. Library tab: search `aioble`, install, see `src/lib/aioble/*.mpy`; remove it; install `github:org/repo` of a small package. Ask Claude to install a package (it uses `install_library`).
 6. A port without `machine.unique_id()` (rare): `/.boady_id` is created on the board and stays out of the mirror.
-7. Connecting the MicroPython board while a CircuitPython project is open: everything stops and the project page explains the mismatch.
+7. Connecting the MicroPython board while a CircuitPython project is open: the project is closed (another board) and the project page offers only MicroPython projects.
 
-## Emulator / test project manual checklist (desktop Chrome, no hardware; D36, D40)
+## Virtual board manual checklist (desktop Chrome, no hardware; D52, D59)
 
-1. Create a CircuitPython project, Device tab → "Connect emulator (test project)". The Device card shows "rp2040js · Raspberry Pi Pico"; identification finishes; `boady.json` gains `"board": "rp2040js"` (uncommitted); `boot_out.txt` and `code.py` are pulled.
-2. Serial tab: Ctrl-C, Enter at "Press any key", type `print(1+1)`; the xterm console shows `2`.
-3. Ask Claude to print a counter in `code.py`, sync and read the output. The chat shows `compare_with_device`, the sync approval, and Claude reading the counter from the REPL (it must not ask whether an LED lit up).
-4. Reload the page: the emulator does not start by itself; "Connect board" in this project starts the emulator again (no port chooser), and the synced `code.py` is still there.
-5. "Reset emulator storage", connect again: the firmware's empty filesystem is back.
-6. Open a real-board project while the emulator runs: the emulator is disconnected. Plug a real board while the test project is open: it is refused with `board_kind_mismatch`.
-7. Repeat 1–3 with a MicroPython project (soft reset with Ctrl-D runs `main.py`).
-8. Emulator tab (D42), MicroPython test project with the emulator connected: the tab appears after Device (and is absent in a real-board project). In the Serial tab run `from machine import Pin;o=Pin(15,Pin.OUT);o.value(1);i=Pin(14,Pin.IN,Pin.PULL_UP);Pin('LED',Pin.OUT).value(1)`: the LEDs of GP15 and GP14 and the on-board LED light up. Hold GP14's button: its LED goes dark and `i.value()` prints 0; release: 1. Set GP14 to Switch / drives high / LED lights on low and check each. Reload the page and reconnect: the options and a switched-on switch are back.
+1. Connect screen → Virtual board → New virtual board: name, built-in CircuitPython. It appears in the list with its ID and firmware. Connect: no identification, the Emulator tab appears; no drive step (the runtime switch is used).
+2. Serial tab: Ctrl-C, Enter at "Press any key", `print(1+1)` shows `2`.
+3. Create a project: type CircuitPython; first sync "Local → board". Ask Claude to print a counter in `code.py`, save and read the output; Claude must not ask whether an LED lit up.
+4. Reload the page: the connect screen covers the open project ("Connect a board", naming it). Virtual board → the same board → the project continues; the saved `code.py` is still on the board.
+5. Create a second virtual board with built-in MicroPython and connect it: the CircuitPython project is closed, the project page appears.
+6. New virtual board with a user UF2: a non-UF2 file and a UF2 for another chip family are refused; an RP2040 MicroPython UF2 labelled CircuitPython is refused on the first connection.
+7. Delete a virtual board (confirm): it disappears with its files and pin settings.
+8. Emulator tab, MicroPython board: `from machine import Pin;o=Pin(15,Pin.OUT);o.value(1);i=Pin(14,Pin.IN,Pin.PULL_UP);Pin('LED',Pin.OUT).value(1)` lights GP15, GP14 and the on-board LED. Hold GP14's button: dark, `i.value()` prints 0; release: 1. Set GP14 to Switch / drives high / LED lights on low and check each. Reload and reconnect the same board: the options and a switched-on switch are back; another virtual board has its own settings.
 9. On a phone or tablet (APK phase, or desktop Chrome's touch emulation): two-finger pinch zooms around the fingers and drags; a single finger on a button presses it without moving the board.
+
+## Project workflow manual checklist (D51, D58, D60, D61)
+
+1. **First start.** Fresh `BOADY_HOME` (or `claude` logged out and no token): the login page appears; the connect screen is not reachable before login. Sign in → link → paste the code → the connect screen appears. Also try pasting a token from `claude setup-token`.
+2. **Auto-connect.** With a real board granted earlier and plugged in, start the app: it connects without the port chooser. Without one: the connect screen.
+3. **CircuitPython, serial filesystem enabled** (`boot.py`: `import storage; storage.remount("/", readonly=False)`, hard reset): connects with no drive step; saves go over serial.
+4. **CircuitPython in MSC mode, drive chosen:** the drive step asks for CIRCUITPY; choose it: access "msc". A wrong drive (another board's CIRCUITPY) is refused.
+5. **CircuitPython in MSC mode, drive refused:** "Without the drive" → the runtime switch; saving works (the drive disappears for a few seconds).
+6. **CircuitPython 8 (no `unsafe_disable_usb_drive`), drive refused:** the help page with the `boot.py` lines; edit `boot.py`, hard-reset, Reconnect: connects with serial access.
+7. **MicroPython board:** no filesystem step.
+8. **First sync after create and after clone,** each direction once: Board → local (src/ takes the board's files), Local → board (the board takes the project's files), Not now (differences stay unsaved). Never asked again for that project. Clone a non-boady repository: refused; clone a boady project of the other runtime: refused.
+9. **Unplug during an agent turn:** the connect screen covers the app, the turn goes on (its board tools fail). Plug the same board back: the overlay goes away and the project continues. Plug another board: the project is closed and the project page appears.
+10. **Bindings:** two projects bound to the same board → the project page asks which one. Open a project bound to another board from the list: asked, then rebound to the connected board.
 
 ## Phase 4–5 manual checklist (APK on the Pixel; started early, extended when the APK exists)
 

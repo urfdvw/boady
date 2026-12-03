@@ -560,6 +560,7 @@ code {
 .tree-pad {
   width: 14px;
   display: inline-block;
+  flex: none;
 }
 
 .git-mark {
@@ -1000,4 +1001,171 @@ code {
 .emu-btn:focus-visible rect {
   stroke: var(--accent);
   stroke-width: 2.5;
+}
+
+/* ---------- files: board marks, selection, toolbar (D49) ---------- */
+.files-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.files-mirror {
+  margin-left: auto;
+}
+
+.tree-row {
+  cursor: default;
+}
+
+.tree-row input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex: none;
+}
+
+.tree-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.tree-row.ghost .tree-name {
+  font-style: italic;
+  opacity: 0.75;
+}
+
+.file-mark {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.editor-head .file-mark {
+  margin-left: 0;
+}
+
+.mark-a {
+  color: var(--ok);
+}
+
+.mark-d {
+  color: var(--danger);
+}
+
+.mark-m {
+  color: #c48a10;
+}
+
+.file-dot {
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c48a10;
+}
+
+/* ---------- chat: permission level switch (D50) ---------- */
+.perm-switch {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+}
+
+.btn.small {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+/* ---------- connect screen, overlays (D51) ---------- */
+.connect-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  backdrop-filter: blur(2px);
+  overflow: auto;
+}
+
+.connect-box {
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+}
+
+.center-page.connect .connect-box {
+  text-align: left;
+}
+
+.connect-choose,
+.sync-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.btn.big,
+.sync-choices .btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  text-align: left;
+  width: 100%;
+}
+
+.sync-choices .btn {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.btn.big > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.connect-wait {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.connect-help ol {
+  padding-left: 20px;
+}
+
+.login-steps,
+.login-token {
+  margin-top: 12px;
+}
+
+.login-embedded {
+  margin-top: 8px;
 }

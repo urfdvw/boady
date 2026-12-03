@@ -1,4 +1,4 @@
-import { Download, Pause, Play, RefreshCw, Trash2, Upload } from "lucide-react";
+import { Pause, Play, RefreshCw, Trash2, Upload } from "lucide-react";
 import { XtermConsole } from "../components/XtermConsole";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Backend } from "../backend";
@@ -277,12 +277,17 @@ export function LibraryTab({ backend }: { backend: Backend }) {
 }
 
 // ------------------------------------------------------------------ Device
+/**
+ * The connected board (real or virtual), its mirror and the last save. Connecting
+ * happens on the connect screen (D51); "Disconnect" goes back to it.
+ */
 export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager | null }) {
   const { t, lang } = useI18n();
   const dm = useDevice(hw);
   const st = backend.state;
   const d = st?.device;
-  const [busy, setBusy] = useState(false);
+  const board = st?.board;
+  const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const row = (k: string, v: string | null | undefined) => (
@@ -291,8 +296,8 @@ export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager
       <span>{v || "—"}</span>
     </div>
   );
-  const run = async (fn: () => Promise<any>, summarize?: (r: any) => string) => {
-    setBusy(true);
+  const run = async (label: string, fn: () => Promise<any>, summarize?: (r: any) => string) => {
+    setBusy(label);
     setNote(null);
     try {
       const r = await fn();
@@ -300,169 +305,89 @@ export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager
     } catch (e: any) {
       setNote({ ok: false, text: translateError(lang, e.message) });
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
-  const counts = (r: any) =>
-    Object.entries(r || {})
-      .filter(([, v]) => Array.isArray(v))
-      .map(([k, v]) => `${k} ${(v as unknown[]).length}`)
-      .join(", ");
 
   const ls = d?.last_sync;
+  const unsaved = board?.status.length ?? 0;
   const driveState = !dm?.drive ? t("device.driveNone") : dm.driveOk ? t("device.driveOk") : t("device.driveNoPerm");
   const ports = dm ? (Object.keys(dm.conns) as PortName[]).map((p) => t(`serial.${p}` as any)).join(", ") : "";
+  const kind = !d?.attached ? null : d.virtual ? `${t("board.virtual")} · ${dm?.virtual?.name ?? d.virtual}` : t("board.real");
+  const summary = (s: Record<string, unknown>) =>
+    Object.entries(s)
+      .map(([k, v]) => `${t(`device.sum.${k}` as any)} ${v}`)
+      .join(", ");
 
   return (
     <div className="tab-page device">
       <div className="card">
         <div className="card-body">
           {row(t("device.status"), d?.attached ? (d.identifying ? t("device.identifying") : t("common.connected")) : t("common.notConnected"))}
+          {row(t("device.board"), kind)}
           {row(t("device.uid"), d?.uid)}
           {row(t("device.runtime"), d?.runtime)}
           {row(t("device.firmware"), d?.version)}
           {row(t("device.project"), st?.project?.name)}
-          {row(t("device.type"), st?.project ? t(`type.${st.project.type}` as any) : null)}
+          {d?.runtime === "circuitpython" && row(t("device.fs"), d.fs ? t(`device.fs.${d.fs}` as any) : null)}
           {row(t("device.channel"), d?.channel)}
           {row(t("device.ports"), ports)}
-          {ls && row(t("device.lastSync"), t("device.syncSummary", { direction: ls.direction === "pull" ? t("device.pullDir") : t("device.pushDir"), when: new Date(ls.time * 1000).toLocaleTimeString(lang), summary: Object.entries(ls.summary).map(([k, v]) => `${k} ${v}`).join(", ") }))}
+          {row(t("device.mirror"), board?.mirror_time ? new Date(board.mirror_time * 1000).toLocaleString(lang) : t("common.never"))}
+          {row(t("device.unsaved"), String(unsaved))}
+          {ls && row(t("device.lastSync"), t("device.syncSummary", { direction: t(`device.dir.${ls.direction}` as any), when: new Date(ls.time * 1000).toLocaleTimeString(lang), summary: summary(ls.summary) }))}
           {d?.error && <div className="notice error">{translateError(lang, d.error)}</div>}
           {dm?.error && <div className="notice error">{translateError(lang, dm.error)}</div>}
         </div>
         <div className="card-actions">
-          <button className="btn" disabled={busy || !d?.uid || !st?.project} onClick={() => run(() => backend.action("device.pull"), (r) => (r?.declined ? t("notice.pull_declined") : t("device.done", { summary: counts(r) })))}>
-            <Download size={14} /> {t("device.pull")}
+          <button className="btn" disabled={!!busy || !d?.uid || !st?.project} onClick={() => run("refresh", () => backend.action("board.refresh"), (r) => t("files.refreshed", { files: r.files ?? 0, unsaved: r.unsaved ?? 0 }))}>
+            <RefreshCw size={14} /> {t("device.refresh")}
           </button>
-          <button className="btn" disabled={busy || !d?.uid || !st?.project} onClick={() => run(() => backend.action("device.push"), (r) => t("device.done", { summary: counts(r) }))}>
-            <Upload size={14} /> {t("device.sync")}
+          <button
+            className="btn"
+            disabled={!!busy || !d?.uid || !st?.project || unsaved === 0}
+            onClick={() => window.confirm(t("device.confirmSaveAll", { n: unsaved })) && run("save", () => backend.action("board.save"), (r) => t("files.savedSummary", { written: r.written?.length ?? 0, deleted: r.deleted?.length ?? 0 }))}
+          >
+            <Upload size={14} /> {t("device.saveAll")}
           </button>
+          {dm?.attached && !dm.emulated && d?.runtime === "circuitpython" && !dm.conns.data && (
+            <button className="btn" onClick={() => dm.requestDataPort()}>
+              {t("device.addData")}
+            </button>
+          )}
+          {dm?.attached && (
+            <button className="btn" disabled={!!busy} onClick={() => run("disconnect", () => dm.disconnect(false))}>
+              {t("device.disconnect")}
+            </button>
+          )}
           {busy && <span className="spinner" />}
         </div>
       </div>
       {note && <div className={`notice ${note.ok ? "ok" : "error"}`}>{note.text}</div>}
-      {!dm ? (
-        <NoHw />
-      ) : (
-        <>
-          <ConnectSection backend={backend} dm={dm} />
-          {st?.project?.type === "circuitpython" && dm.caps.msc && !dm.emulated && (
-            <section>
-              <h3>{t("device.drive")}</h3>
-              <p className="muted small">{t("device.mscHelp")}</p>
-              <div className="kv">
-                <span className="muted">{t("device.drive")}</span>
-                <span>{driveState}</span>
-              </div>
-              <div className="button-row">
-                <button className="btn" onClick={() => dm.chooseDrive().catch(() => {})}>
-                  {t("device.chooseDrive")}
-                </button>
-                {dm.drive && !dm.driveOk && (
-                  <button className="btn" onClick={() => dm.reauthorizeDrive()}>
-                    {t("device.reauth")}
-                  </button>
-                )}
-                {dm.drive && (
-                  <button className="btn" onClick={() => dm.forgetDrive()}>
-                    {t("device.forgetDrive")}
-                  </button>
-                )}
-              </div>
-            </section>
-          )}
-        </>
+      {dm && d?.runtime === "circuitpython" && dm.caps.msc && !dm.emulated && (
+        <section>
+          <h3>{t("device.drive")}</h3>
+          <p className="muted small">{t("device.mscHelp")}</p>
+          <div className="kv">
+            <span className="muted">{t("device.drive")}</span>
+            <span>{driveState}</span>
+          </div>
+          <div className="button-row">
+            <button className="btn" onClick={() => dm.chooseDrive().catch(() => {})}>
+              {t("device.chooseDrive")}
+            </button>
+            {dm.drive && !dm.driveOk && (
+              <button className="btn" onClick={() => dm.reauthorizeDrive()}>
+                {t("device.reauth")}
+              </button>
+            )}
+            {dm.drive && (
+              <button className="btn" onClick={() => dm.forgetDrive()}>
+                {t("device.forgetDrive")}
+              </button>
+            )}
+          </div>
+        </section>
       )}
     </div>
-  );
-}
-
-// ------------------------------------------------------------------ Connect (real board or emulator, D40)
-const EMULATOR_NAME = "rp2040js · Raspberry Pi Pico";
-
-/**
- * One entry for connecting, whatever the board is. A test project (board
- * "rp2040js") connects its own emulator; a real project ("usb") opens the
- * serial port chooser; a project with no board yet offers both, and the first
- * connection fixes the kind.
- */
-function ConnectSection({ backend, dm }: { backend: Backend; dm: DeviceManager }) {
-  const { t, lang } = useI18n();
-  const project = backend.state?.project;
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  if (!project) return null;
-  const kind = project.board;
-
-  const run = async (fn: () => Promise<void>, done?: string) => {
-    setBusy(true);
-    setNote(null);
-    try {
-      await fn();
-      if (done) setNote(done);
-    } catch (e: any) {
-      setNote(translateError(lang, e.message));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const emu = () => import("../hw/emulator/browser"); // loaded only when used
-  const connectEmulator = () => run(async () => dm.connectEmulator(await (await emu()).startEmulator(project.id, project.type)));
-  const connectUsb = () => run(() => dm.requestBoard());
-
-  return (
-    <section className="card">
-      <div className="card-body">
-        <div className="kv">
-          <span className="muted">{t("device.boardKind")}</span>
-          <span>{kind === "rp2040js" ? `${t("emu.kind")} (${EMULATOR_NAME})` : kind === "usb" ? t("device.kindUsb") : t("device.kindUnset")}</span>
-        </div>
-        {kind === "rp2040js" && <p className="muted small">{t("emu.help")}</p>}
-        {!kind && <p className="muted small">{t("device.kindHelp")}</p>}
-        {kind === "usb" && !dm.caps.serial && <p className="muted small">{t("device.noHw")}</p>}
-        {note && <div className="notice">{note}</div>}
-      </div>
-      <div className="card-actions">
-        {!dm.attached && kind === "rp2040js" && (
-          <button className="btn primary" disabled={busy} onClick={connectEmulator}>
-            {t("device.connect")}
-          </button>
-        )}
-        {!dm.attached && kind === "usb" && (
-          <button className="btn primary" disabled={busy || !dm.caps.serial} onClick={connectUsb}>
-            {t("device.connect")}
-          </button>
-        )}
-        {!dm.attached && !kind && (
-          <>
-            <button className="btn primary" disabled={busy || !dm.caps.serial} onClick={connectUsb}>
-              {t("device.connectUsb")}
-            </button>
-            <button className="btn" disabled={busy} onClick={connectEmulator}>
-              {t("device.connectEmulator")}
-            </button>
-          </>
-        )}
-        {dm.attached && !dm.emulated && project.type === "circuitpython" && !dm.conns.data && (
-          <button className="btn" onClick={() => dm.requestDataPort()}>
-            {t("device.addData")}
-          </button>
-        )}
-        {dm.attached && (
-          <button className="btn" disabled={busy} onClick={() => run(() => dm.disconnect(false))}>
-            {t("device.disconnect")}
-          </button>
-        )}
-        {!dm.attached && kind === "rp2040js" && (
-          <button
-            className="btn"
-            disabled={busy}
-            onClick={() => window.confirm(t("emu.confirmReset")) && run(async () => (await emu()).resetEmulatorStorage(project.id), t("emu.resetDone"))}
-          >
-            {t("emu.reset")}
-          </button>
-        )}
-        {busy && <span className="spinner" />}
-      </div>
-    </section>
   );
 }

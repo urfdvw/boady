@@ -1,9 +1,14 @@
-import { RotateCcw, Upload } from "lucide-react";
+import { CloudUpload, Download, GitCommitHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Backend } from "../backend";
 import { DiffView } from "../components/DiffView";
 import { translateError, useI18n } from "../i18n";
 
+/**
+ * Version tab (D49): the local git's changes, diffs and history. Pull (with a
+ * remote), commit and push (an empty message is written by Claude), or publish
+ * to GitHub. No reset: going back is git's job (Claude can do it in the chat).
+ */
 export function VersionTab({ backend }: { backend: Backend }) {
   const { t, lang } = useI18n();
   const st = backend.state;
@@ -11,7 +16,7 @@ export function VersionTab({ backend }: { backend: Backend }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [diff, setDiff] = useState("");
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -32,20 +37,30 @@ export function VersionTab({ backend }: { backend: Backend }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, st?.git.status]);
 
-  const run = async (fn: () => Promise<any>, okText?: string) => {
-    setBusy(true);
+  const run = async (label: string, fn: () => Promise<any>, ok?: (r: any) => string) => {
+    setBusy(label);
     setNote(null);
     try {
-      await fn();
-      if (okText) setNote({ ok: true, text: okText });
+      const r = await fn();
+      if (ok) setNote({ ok: true, text: ok(r) });
     } catch (e: any) {
       setNote({ ok: false, text: translateError(lang, e.message) });
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
   const hasRemote = (st?.git.remotes ?? []).length > 0;
+  const commit = () =>
+    run(
+      "commit",
+      async () => {
+        const r = await backend.action("git.commit_push", { message: message.trim() });
+        setMessage("");
+        return r;
+      },
+      (r) => (r.pushed ? t("version.committedPushed", { message: r.message }) : t("version.committed", { message: r.message })),
+    );
 
   return (
     <div className="tab-page version">
@@ -61,14 +76,6 @@ export function VersionTab({ backend }: { backend: Backend }) {
                   <span className={`git-badge git-${c.status}`}>{t(`version.status.${c.status}` as any)}</span>
                   <span className="ellipsis">{c.path}</span>
                 </button>
-                <button
-                  className="btn icon"
-                  title={t("version.resetFile")}
-                  disabled={busy}
-                  onClick={() => window.confirm(t("version.confirmResetFile", { path: c.path })) && run(() => backend.action("git.reset_file", { path: c.path }))}
-                >
-                  <RotateCcw size={14} />
-                </button>
               </li>
             ))}
           </ul>
@@ -83,39 +90,27 @@ export function VersionTab({ backend }: { backend: Backend }) {
         )}
         <div className="commit-row">
           <input value={message} placeholder={t("version.commitMsg")} onChange={(e) => setMessage(e.target.value)} />
-          <button
-            className="btn primary"
-            disabled={busy || !message.trim() || changes.length === 0}
-            onClick={() => run(async () => {
-              await backend.action("git.commit", { message });
-              setMessage("");
-            })}
-          >
-            {t("version.commit")}
+          <button className="btn primary" disabled={!!busy || changes.length === 0} onClick={commit}>
+            <GitCommitHorizontal size={14} /> {hasRemote ? t("version.commitPush") : t("version.commit")}
           </button>
         </div>
+        <p className="muted small">{t("version.messageHelp")}</p>
         <div className="button-row">
-          <button
-            className="btn"
-            disabled={busy || changes.length === 0}
-            onClick={() => window.confirm(t("version.confirmResetAll")) && run(() => backend.action("git.reset_all", { confirm: true }))}
-          >
-            <RotateCcw size={14} /> {t("version.resetAll")}
-          </button>
           {hasRemote ? (
-            <button className="btn" disabled={busy} onClick={() => run(() => backend.action("git.push"), t("version.pushed"))}>
-              <Upload size={14} /> {t("version.push")}
+            <button className="btn" disabled={!!busy} onClick={() => run("pull", () => backend.action("git.pull"), () => t("version.pulled"))}>
+              <Download size={14} /> {t("version.pull")}
             </button>
           ) : (
             <button
               className="btn"
-              disabled={busy}
-              onClick={() => window.confirm(t("version.confirmCreateRemote")) && run(() => backend.action("git.create_remote"), t("version.pushed"))}
+              disabled={!!busy}
+              onClick={() => window.confirm(t("version.confirmPublish")) && run("publish", () => backend.action("git.publish"), () => t("version.published"))}
             >
-              <Upload size={14} /> {t("version.createRemote")}
+              <CloudUpload size={14} /> {t("version.publish")}
             </button>
           )}
           {busy && <span className="spinner" />}
+          {busy === "commit" && !message.trim() && <span className="muted small">{t("version.writingMessage")}</span>}
         </div>
         {note && <div className={`notice ${note.ok ? "ok" : "error"}`}>{note.text}</div>}
       </section>

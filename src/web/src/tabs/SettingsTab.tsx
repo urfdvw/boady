@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import type { Backend } from "../backend";
 import { useI18n, type Lang } from "../i18n";
+import { Login } from "../pages/Login";
 
 export function SettingsTab({ backend, onOpenOnboarding, onLanguage }: { backend: Backend; onOpenOnboarding(): void; onLanguage(l: Lang): void }) {
   const { t, lang } = useI18n();
   const st = backend.state;
   const [newCode, setNewCode] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [relogin, setRelogin] = useState(false);
   const auth = st?.auth;
 
   const check = async () => {
@@ -67,7 +69,13 @@ export function SettingsTab({ backend, onOpenOnboarding, onLanguage }: { backend
           </button>
           {checking && <span className="spinner" />}
         </div>
-        <p className="muted">{t("settings.loginLater")}</p>
+        {!relogin ? (
+          <button className="btn" onClick={() => setRelogin(true)}>
+            {t("settings.signInAgain")}
+          </button>
+        ) : (
+          <Login backend={backend} embedded />
+        )}
       </section>
       <section>
         <h3>{t("settings.backend")}</h3>
