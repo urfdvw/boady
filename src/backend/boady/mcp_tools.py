@@ -206,6 +206,7 @@ async def _locked(ctx: ToolContext, run: Callable[[Path, Mirror, Callable[[], No
     still = _bound(ctx)
     async with _mirror_lock(m):
         still()
+        ctx.bridge.check_turn()  # an agent call queued behind the lock when Stop came (#47)
         return await run(root, m, still)
 
 
@@ -354,7 +355,7 @@ def build_server(ctx: ToolContext, only: set[str] | None = None, check_board: bo
         agent's turn (Stop withdraws them, code review #43)."""
         def wrap(fn: Callable[[Any], Awaitable[Any]]) -> Any:
             async def run(args: Any) -> Any:
-                token = TURN_REQUEST.set(True)
+                token = TURN_REQUEST.set(b.stops)
                 try:
                     return await fn(args)
                 finally:

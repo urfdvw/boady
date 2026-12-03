@@ -322,3 +322,32 @@ async def test_stop_withdraws_the_turns_board_requests_only(env, tool_handlers):
     cancel = await ws.wait(lambda m: m.get("type") == "hw.cancel")
     assert cancel["ids"] == [agent_req["id"]]
     assert (await agent).get("is_error")
+
+
+async def test_stop_also_ends_agent_calls_queued_or_still_running(env, tool_handlers):
+    """Code review #47: an agent save queued behind the user's save (mirror lock) when Stop
+    came ran afterwards; so did any board request a tool made after Stop."""
+    app, client = env
+    ws = await connect(client, app.token)
+    await board_and_project(ws, files={"code.py": b"x\n"})
+    ws.board = None
+    (app.project.path / "src" / "code.py").write_text("y\n")
+    tools = tool_handlers(app.tool_ctx)
+    await ws.send({"type": "action", "id": "s1", "action": "board.save", "params": {}})
+    user_req = await ws.wait(lambda m: m.get("type") == "hw.request" and m["op"] == "fs.apply")
+    agent = asyncio.create_task(tools["sync_to_device"]({}))
+    await asyncio.sleep(0.1)  # queued behind the user's save
+    await ws.send({"type": "interrupt"})
+    await asyncio.sleep(0.1)
+    await ws.send({"type": "hw.response", "id": user_req["id"], "ok": True, "result": {"written": ["code.py"], "deleted": []}})
+    assert (await ws.wait(lambda m: m.get("type") == "action.result" and m["id"] == "s1"))["ok"]
+    res = await agent
+    assert res.get("is_error") and "Interrupted" in res["content"][0]["text"]
+    assert not any(m.get("type") == "hw.request" for m in ws.inbox)
+    assert app.mirror().meta()["complete"] is True
+    # a tool started after Stop works as usual
+    (app.project.path / "src" / "code.py").write_text("z\n")
+    later = asyncio.create_task(tools["sync_to_device"]({}))
+    req = await ws.wait(lambda m: m.get("type") == "hw.request" and m["op"] == "fs.apply")
+    await ws.send({"type": "hw.response", "id": req["id"], "ok": True, "result": {"written": ["code.py"], "deleted": []}})
+    assert not (await later).get("is_error")

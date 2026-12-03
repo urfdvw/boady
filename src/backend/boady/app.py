@@ -20,7 +20,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from . import commitmsg, files, gitops, identify, libraries, login, mcp_tools, pairing, permissions, projects, sync
 from .agent import AgentBusy, AgentSession, claude_env
 from .config import PROJECT_TYPES, Paths
-from .hardware import DeviceState, HardwareBridge, HardwareError
+from .hardware import INTERRUPTED, DeviceState, HardwareBridge, HardwareError
 from .proc import ProcError, run
 from .mirror import Mirror
 from .project_table import Project, ProjectTable
@@ -358,7 +358,7 @@ class App:
 
     async def on_interrupt(self) -> None:
         self.deny_all_permissions("Interrupted by the user.")
-        await self.bridge.cancel_all("Interrupted by the user.", turn_only=True)
+        await self.bridge.cancel_all(INTERRUPTED, turn_only=True)
         if self.session:
             await self.session.interrupt()
         await self.bridge.release_all()

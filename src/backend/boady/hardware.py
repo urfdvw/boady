@@ -50,7 +50,10 @@ class DeviceState:
 
 # Set while an agent tool runs: its board requests belong to the turn, and Stop withdraws
 # only those, never the user's own save or the read on connect (code review #43).
-TURN_REQUEST: ContextVar[bool] = ContextVar("boady_turn_request", default=False)
+# The value is the bridge's Stop count when the tool started: after a Stop, a tool that
+# goes on (or an operation queued behind the mirror lock) makes no new request (#47).
+TURN_REQUEST: ContextVar[int | None] = ContextVar("boady_turn_request", default=None)
+INTERRUPTED = "Interrupted by the user."
 
 
 class HardwareBridge:
@@ -59,6 +62,7 @@ class HardwareBridge:
         self._ids = itertools.count(1)
         self._pending: dict[str, asyncio.Future] = {}
         self._turn_ids: set[str] = set()
+        self.stops = 0  # bumped by every Stop (cancel_all turn_only)
         self.device = DeviceState()
         self.buffers = {p: RingBuffer(SERIAL_BUFFER_BYTES) for p in PORTS}
         # serial write lock owner per port: None | "agent"
@@ -82,10 +86,11 @@ class HardwareBridge:
     async def request(self, op: str, params: dict[str, Any] | None = None, timeout: float = HW_TIMEOUT) -> Any:
         if not self.connected or self._send is None:
             raise HardwareError(NOT_CONNECTED)
+        self.check_turn()
         rid = f"hw{next(self._ids)}"
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
-        if TURN_REQUEST.get():
+        if TURN_REQUEST.get() is not None:
             self._turn_ids.add(rid)
         try:
             await self._send({"type": "hw.request", "id": rid, "op": op, "params": params or {}, "timeout_ms": int(timeout * 1000)})
@@ -109,12 +114,20 @@ class HardwareBridge:
     async def cancel_all(self, reason: str = "Cancelled.", turn_only: bool = False) -> None:
         """Fail pending requests and tell the frontend to stop them: all of them, or with
         ``turn_only`` those made by the agent's tools (Stop)."""
+        if turn_only:
+            self.stops += 1
         ids = [rid for rid in self._pending if not turn_only or rid in self._turn_ids]
         for rid in ids:
             fut = self._pending.get(rid)
             if fut and not fut.done():
                 fut.set_exception(HardwareError(reason))
         await self._cancel_ids(ids)
+
+    def check_turn(self) -> None:
+        """Inside an agent tool: raise if Stop was pressed since the tool started."""
+        tag = TURN_REQUEST.get()
+        if tag is not None and tag != self.stops:
+            raise HardwareError(INTERRUPTED)
 
     async def _cancel_ids(self, ids: list[str]) -> None:
         if ids and self._send is not None:
