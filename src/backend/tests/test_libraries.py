@@ -1,5 +1,6 @@
 import sys
 import textwrap
+import urllib.request
 
 import pytest
 
@@ -80,7 +81,6 @@ async def test_mip_into_mirror(tmp_path, monkeypatch):
     """mpremote's own mip code with the mirror transport, offline via a fake https server."""
     import io
     import json
-    import urllib.request
 
     from boady import mip_mirror
 
@@ -89,7 +89,8 @@ async def test_mip_into_mirror(tmp_path, monkeypatch):
         "https://example.org/pkg/mypkg/__init__.py": b"X = 1\n",
         "https://example.org/pkg/single.py": b"Y = 2\n",
     }
-    monkeypatch.setattr(urllib.request, "urlopen", lambda url, *a, **k: io.BytesIO(served[url]))
+    monkeypatch.setattr(mip_mirror, "_open", lambda url: io.BytesIO(served[url]))
+    monkeypatch.setattr(mip_mirror, "_resolve", lambda host, port: ["93.184.215.14"])
     src = tmp_path / "proj" / "src"
     src.mkdir(parents=True)
     res = await mip_mirror.install(src, "https://example.org/pkg", None, None)
@@ -109,7 +110,6 @@ async def test_mip_never_reads_local_files(tmp_path, monkeypatch):
     package are all refused: nothing of this computer is copied into src/ (code review, #22)."""
     import io
     import json
-    import urllib.request
 
     from boady import mip_mirror
 
@@ -118,7 +118,8 @@ async def test_mip_never_reads_local_files(tmp_path, monkeypatch):
     local = tmp_path / "evil.json"
     local.write_text(json.dumps({"urls": [["stolen.py", str(secret)]]}))
     served = {"https://example.org/dep/package.json": json.dumps({"deps": [[str(local), None]]}).encode()}
-    monkeypatch.setattr(urllib.request, "urlopen", lambda url, *a, **k: io.BytesIO(served[url]))
+    monkeypatch.setattr(mip_mirror, "_open", lambda url: io.BytesIO(served[url]))
+    monkeypatch.setattr(mip_mirror, "_resolve", lambda host, port: ["93.184.215.14"])
     src = tmp_path / "proj" / "src"
     src.mkdir(parents=True)
     monkeypatch.chdir(tmp_path)
@@ -131,6 +132,35 @@ async def test_mip_never_reads_local_files(tmp_path, monkeypatch):
     from mpremote import mip
 
     assert "open" not in vars(mip)  # restored
+    assert mip.urllib is urllib
+
+
+async def test_mip_downloads_only_https_from_public_addresses(tmp_path, monkeypatch):
+    """Code review #36: a package's urls or deps cannot fetch a local-network page into src/."""
+    import io
+    import json
+
+    from boady import mip_mirror
+
+    hosts = {"example.org": "93.184.215.14", "router.example": "192.168.1.1", "meta.example": "169.254.169.254", "me.example": "127.0.0.1"}
+    served = {
+        "https://example.org/a/package.json": json.dumps({"urls": [["x.py", "http://example.org/x.py"]]}).encode(),
+        "https://example.org/b/package.json": json.dumps({"urls": [["x.py", "https://router.example/admin"]]}).encode(),
+        "https://example.org/c/package.json": json.dumps({"deps": [["https://meta.example/latest/package.json", None]]}).encode(),
+    }
+    opened = []
+    monkeypatch.setattr(mip_mirror, "_open", lambda url: (opened.append(url), io.BytesIO(served.get(url, b"SECRET")))[1])
+    monkeypatch.setattr(mip_mirror, "_resolve", lambda host, port: [hosts[host]])
+    src = tmp_path / "proj" / "src"
+    src.mkdir(parents=True)
+    for pkg in ("https://example.org/a", "https://example.org/b", "https://example.org/c", "https://me.example/p"):
+        with pytest.raises(RuntimeError):
+            await mip_mirror.install(src, pkg, None, None)
+    assert not (src / "lib").exists()
+    assert not any("router" in u or "meta" in u or "me.example" in u or u.startswith("http:") for u in opened)
+    from mpremote import mip
+
+    assert mip.urllib is urllib
 
 
 def test_mirror_transport(tmp_path):

@@ -11,6 +11,8 @@ mip also reads local ``.json`` and source files (a package name ending in ``.jso
 a dependency, or a url relative to a local package.json). The library tool installs
 from the network only: while it runs, mip's ``open`` refuses every local file
 (code review, #22), so a package can never copy a file of this computer into ``src/``.
+Downloads go only to https URLs on public addresses, redirects included (code review, #36):
+a package's ``urls`` or ``deps`` cannot fetch a page of the local network into ``src/``.
 """
 
 from __future__ import annotations
@@ -19,8 +21,13 @@ import asyncio
 import contextlib
 import hashlib
 import io
+import ipaddress
 import json
+import socket
 import threading
+import types
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -77,16 +84,50 @@ def _no_local_files(path: Any, *args: Any, **kwargs: Any) -> Any:
     raise OSError(0, "local files are not installed (network packages only)")
 
 
+def _resolve(host: str, port: int) -> list[str]:
+    return [i[4][0] for i in socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)]
+
+
+def _check_url(url: str) -> None:
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "https" or not u.hostname:
+        raise CommandError(f"only https downloads are installed: {url}")
+    for addr in _resolve(u.hostname, u.port or 443):
+        if not ipaddress.ip_address(addr.split("%")[0]).is_global:
+            raise CommandError(f"{u.hostname} is not a public address ({addr}): {url}")
+
+
+class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        _check_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open(url: str) -> Any:
+    return urllib.request.build_opener(_CheckedRedirect).open(url, timeout=60)
+
+
+def _fetch(url: str, *args: Any, **kwargs: Any) -> Any:
+    _check_url(url)
+    return _open(url)
+
+
+# what mip sees as ``urllib`` while it installs: urlopen checks every URL
+_mip_urllib = types.SimpleNamespace(request=types.SimpleNamespace(urlopen=lambda url, *a, **k: _fetch(url)), error=urllib.error)
+
+
 def _install_sync(src: Path, package: str, version: str | None, mpy_version: int | None) -> dict[str, Any]:
     t = MirrorTransport(src, mpy_version)
     out = io.StringIO()
     with _lock, contextlib.redirect_stdout(out):
         mip.open = _no_local_files  # shadows the builtin inside mip only
+        mip.urllib = _mip_urllib  # type: ignore[attr-defined]
         try:
             # never connected (no .mpy version known): install .py sources
             mip._install_package(t, package, INDEX, TARGET, version, bool(mpy_version))
         finally:
             del mip.open
+            mip.urllib = urllib  # type: ignore[attr-defined]
     return {"written": t.written, "log": out.getvalue()}
 
 
