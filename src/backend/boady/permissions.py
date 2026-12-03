@@ -180,6 +180,18 @@ def _args_leave_root(argv: list[str], root: Path) -> bool:
     return False
 
 
+def _config_read(args: list[str]) -> bool:
+    """Only ``git config <read-flag> [name [pattern]]``: git stops reading options at the
+    first name, so a read flag after it does nothing (``git config diff.external cmd --get``
+    sets the value; code review #20). Other files than the project's are refused too."""
+    if not args or args[0] not in GIT_CONFIG_READ:
+        return False
+    rest = args[1:]
+    if any(a.startswith("-") for a in rest):
+        return False
+    return len(rest) <= (0 if args[0] in ("--list", "-l") else 2)
+
+
 def _denied_option(sub: str, a: str) -> str | None:
     """The forbidden option ``a`` stands for, if any. git accepts any unambiguous
     abbreviation of a long option (``--upload-pa``) and the short forms (``-x``)."""
@@ -225,8 +237,8 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
         return "git global options (-C, -c, ...) are not allowed; run git subcommands in the project root."
     if argv[1] not in GIT_ALLOWED:
         return f"git {argv[1]} is not available in boady."
-    if argv[1] == "config" and not any(a in GIT_CONFIG_READ for a in argv[2:]):
-        return "Changing git config is not allowed."
+    if argv[1] == "config" and not _config_read(argv[2:]):
+        return "Changing git config is not allowed (only `git config --get/--get-all/--get-regexp/--list ...` of the project's config)."
     text = GIT_TEXT_OPTS.get(argv[1], set())
     skip = False
     for a in argv[2:]:
