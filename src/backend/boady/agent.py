@@ -45,7 +45,9 @@ AskPermission = Callable[[str, dict[str, Any], str], Awaitable[tuple[bool, str]]
 
 
 def claude_env(claude_token_file: Path | None) -> dict[str, str]:
-    env = {"DISABLE_AUTOUPDATER": "1"}
+    # second guard for the agent's git (code review #21): no transport to a repository on
+    # this computer, whose hooks and settings would run
+    env = {"DISABLE_AUTOUPDATER": "1", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "protocol.file.allow", "GIT_CONFIG_VALUE_0": "never"}
     if claude_token_file and claude_token_file.exists():
         token = claude_token_file.read_text(encoding="utf-8").strip()
         if token:

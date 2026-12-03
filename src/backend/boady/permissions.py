@@ -148,10 +148,48 @@ def _leaves(root: Path, a: str) -> bool:
     return bool(a) and os.path.lexists(root / a) and not is_within(root / a, root)
 
 
+def _git_part(root: Path, a: str) -> bool:
+    """A path into any git directory: the project's ``.git`` (also through a link or under
+    another spelling) or a ``.git`` of a repository nested anywhere in the project, whose
+    config and hooks git would run (code review #21). Checked as written and as resolved."""
+    if not a:
+        return False
+    if in_git_dir(root, Path(a)):
+        return True
+    def has(parts) -> bool:
+        return any(x.rstrip(". ").lower() == ".git" for x in parts)
+    p = Path(os.path.expanduser(a))
+    full = p if p.is_absolute() else root / p
+    if has(Path(a).parts):
+        return True
+    try:
+        real = full.resolve()
+        return is_within(real, root) and has(real.relative_to(root.resolve()).parts)
+    except (OSError, ValueError):
+        return False
+
+
 def _bad_target(root: Path, a: str) -> bool:
-    """An argument that leads outside the project or into its ``.git`` (git mv / checkout
-    into ``.git/hooks`` would plant a program git runs; code review #2)."""
-    return bool(a) and (_leaves(root, a) or in_git_dir(root, Path(a)))
+    """An argument that leads outside the project or into a git directory (git mv /
+    checkout into ``.git/hooks`` would plant a program git runs; code review #2, #21)."""
+    return bool(a) and (_leaves(root, a) or _git_part(root, a))
+
+
+# subcommands that talk to another repository: a local path as the other side would run
+# that repository's hooks and settings (code review #21)
+GIT_TRANSPORT = {"push", "fetch", "pull", "remote"}
+
+
+def _local_repo_arg(root: Path, sub: str, argv: list[str]) -> bool:
+    if sub not in GIT_TRANSPORT:
+        return False
+    for a in argv:
+        if a.startswith("-"):
+            continue
+        a = a.split(":", 1)[0] if sub == "push" and not a.startswith((".", "/")) else a
+        if a.startswith((".", "/", "~")) or (a and (root / a).is_dir()):
+            return True
+    return False
 
 
 def _args_leave_root(argv: list[str], root: Path) -> bool:
@@ -223,8 +261,8 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
                 return f"outside_project: {p} is outside the project; boady only works inside it."
         if tool == "Glob" and _glob_leaves(str(inp.get("pattern") or "")):
             return "outside_project: the pattern can reach outside the project (absolute or .. alternatives)."
-        if tool in ("Edit", "Write") and in_git_dir(root, Path(inp.get("file_path") or "")):
-            return "Writing inside .git is not allowed."
+        if tool in ("Edit", "Write") and _git_part(root, str(inp.get("file_path") or "")):
+            return "Writing inside .git (of the project or of any repository in it) is not allowed."
         return None
     if tool != "Bash":
         return f"{tool} is not available in boady."
@@ -251,6 +289,8 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
         denied = _denied_option(argv[1], a)
         if denied:
             return f"git option {denied} is not allowed (it writes files or runs programs)."
+    if _local_repo_arg(root, argv[1], argv[2:]):
+        return "git may only push to, fetch from or add remote repositories, not a directory on this computer."
     if _args_leave_root(argv, root):
         return "outside_project: an argument points outside the project or into .git."
     return None

@@ -147,6 +147,38 @@ def test_hard_block_git_dir():
     assert hard_block("Write", {"file_path": "/tmp/proj/src/code.py"}, ROOT) is None
 
 
+def test_nested_repositories_and_local_remotes_are_refused(tmp_path):
+    """Code review #21: a repository planted inside the project (n/.git/config with
+    core.hooksPath) ran its hook on `git push ./n`."""
+    root = tmp_path / "proj"
+    (root / ".git").mkdir(parents=True)
+    (root / "n").mkdir()
+    (root / "src").mkdir()
+    for tool, path in (("Write", "n/.git/config"), ("Edit", "n/.git/HEAD"), ("Write", str(root / "src/x/.GIT/hooks/pre-push")), ("Write", "n/.git./config")):
+        assert hard_block(tool, {"file_path": path}, root), path
+    (root / "gl").symlink_to(root / "n")
+    (root / "n" / ".git").mkdir()
+    assert hard_block("Write", {"file_path": "gl/.git/config"}, root)
+    (root / "lk").symlink_to(root / "n" / ".git")
+    assert hard_block("Write", {"file_path": "lk/config"}, root)
+    for cmd in (
+        "git push ./n HEAD:refs/heads/x",
+        "git push n HEAD:x",
+        "git fetch ../proj",
+        "git pull ./n",
+        "git remote add x ./n",
+        "git remote set-url origin /srv/repo",
+        "git mv a.py n/.git/hooks/pre-push",
+        "git checkout HEAD -- n/.git/config",
+    ):
+        assert hard_block("Bash", {"command": cmd}, root), cmd
+    for cmd in ("git push", "git push origin main", "git fetch origin", "git pull --ff-only", "git remote -v",
+                "git remote add up https://github.com/x/y.git", "git push origin HEAD:refs/heads/x", "git add src/.gitignore"):
+        assert hard_block("Bash", {"command": cmd}, root) is None, cmd
+    assert hard_block("Write", {"file_path": "src/.gitignore"}, root) is None
+    assert hard_block("Write", {"file_path": "src/my.github/x.py"}, root) is None
+
+
 def test_git_arguments_cannot_reach_git_dir(tmp_path):
     """Code review #2: git mv / checkout / restore into .git planted an executable hook."""
     root = tmp_path / "proj"
