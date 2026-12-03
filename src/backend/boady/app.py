@@ -39,8 +39,6 @@ class Connection:
     def __init__(self, send: Send, close: Callable[[], Awaitable[None]]):
         self.send = send
         self.close = close
-        self.mode = "browser"
-        self.hw: dict[str, Any] = {}
 
 
 class App:
@@ -115,8 +113,6 @@ class App:
             except Exception:
                 pass
             self.bridge.detach_frontend()
-        conn.mode = str(hello.get("mode", "browser"))
-        conn.hw = dict(hello.get("hw") or {})
         self.bridge.attach_frontend(self.send)
         await conn.send({"type": "hello.ok", "version": VERSION})
         # checked again while not logged in: a login made outside boady counts at the next

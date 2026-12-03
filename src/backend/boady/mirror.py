@@ -50,9 +50,6 @@ class Mirror:
         """Board path -> sha256."""
         return dict(self.meta().get("files") or {})
 
-    def exists(self) -> bool:
-        return self.meta_file.is_file()
-
     def read(self, rel: str) -> bytes | None:
         h = self.files().get(rel)
         if h is None:
@@ -170,18 +167,3 @@ class Mirror:
     def boot_out(self) -> str | None:
         data = self.read(BOOT_OUT)
         return data.decode("utf-8", errors="replace") if data is not None else None
-
-
-def parse_boot_out(text: str) -> tuple[str | None, str | None]:
-    """(CircuitPython version, board id) from ``boot_out.txt``, like circup does."""
-    version = board = None
-    for line in text.splitlines():
-        line = line.strip()
-        if line.startswith("Adafruit CircuitPython"):
-            parts = line.split()
-            if len(parts) >= 3:
-                version = parts[2]
-        elif line.startswith("Board ID:"):
-            board = line.split(":", 1)[1].strip() or None
-    return version, board
-

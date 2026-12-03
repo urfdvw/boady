@@ -61,9 +61,6 @@ class ProjectTable:
     def get(self, project_id: str) -> Project | None:
         return self._projects.get(project_id)
 
-    def by_name(self, name: str) -> Project | None:
-        return next((p for p in self._projects.values() if p.name == name), None)
-
     def by_uid(self, uid: str) -> list[Project]:
         return [p for p in self._projects.values() if p.board_uid == uid]
 
