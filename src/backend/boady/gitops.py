@@ -104,10 +104,11 @@ async def log(repo: Path, limit: int = 50) -> list[dict[str, Any]]:
     return commits
 
 
-async def commit(repo: Path, message: str) -> str:
+async def commit(repo: Path, message: str, add: bool = True) -> str:
     if not message.strip():
         raise ValueError("commit message is empty")
-    await git(repo, "add", "-A")
+    if add:
+        await git(repo, "add", "-A")
     ident = await _identity_args(repo)
     await run([*GIT, *ident, "commit", "-q", "-m", message], cwd=repo, check=True)
     return (await git(repo, "rev-parse", "HEAD")).strip()
@@ -156,11 +157,16 @@ async def commit_push(repo: Path, message: str, generate: Generate | None = None
         if not msg:
             if generate is None:
                 raise ValueError("commit message is empty")
+            # the commit is exactly what the message was written for: files changed while it
+            # is generated stay uncommitted, and a changed index refuses (code review #57)
+            tree = (await git(repo, "write-tree")).strip()
             stat = await git(repo, "diff", "--cached", "--stat")
             diff = (await git(repo, "diff", "--cached"))[:DIFF_LIMIT]
             generated = (await generate(stat, diff)).strip().splitlines()
             msg = (generated[0].strip() if generated else "") or "Update project"
-        out["hash"] = await commit(repo, msg)
+            if (await git(repo, "write-tree")).strip() != tree:
+                raise ValueError("index_changed: the staged files changed while the message was written; try again")
+        out["hash"] = await commit(repo, msg, add=False)
         out["message"] = msg
     elif not has_remote:
         raise ValueError("nothing_to_commit")

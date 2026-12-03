@@ -342,6 +342,7 @@
   "err.repo_unfit": "这个仓库不能用作 boady 项目。",
   "err.clone_failed": "克隆失败。",
   "err.already_published": "这个项目已经有远端了。",
+  "err.index_changed": "生成提交信息期间，待提交的文件发生了变化；没有提交。请重试。",
   "err.nothing_to_commit": "没有可提交的改动。",
   "err.no_remote": "这个项目没有远端。",
   "err.pull_not_ff": "远端与本地历史分叉了；请让 Claude 合并。",

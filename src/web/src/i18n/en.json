@@ -342,6 +342,7 @@
   "err.repo_unfit": "This repository cannot be used as a boady project.",
   "err.clone_failed": "Cloning failed.",
   "err.already_published": "This project already has a remote.",
+  "err.index_changed": "The files to commit changed while the message was being written; nothing was committed. Try again.",
   "err.nothing_to_commit": "Nothing to commit.",
   "err.no_remote": "This project has no remote.",
   "err.pull_not_ff": "The remote and the local history diverged; ask Claude to merge.",

@@ -254,6 +254,28 @@ async def test_commit_push_message_typed_generated_and_no_remote(tmp_path):
     assert res["message"].startswith("Generated message") and "code.py" in seen["stat"] and "+generated" in seen["diff"]
     log = await gitops.log(a)
     assert log[0]["subject"] == "Generated message"
+    # code review #57: a file made while the message is generated is not committed;
+    # a change to the index in that time refuses the commit
+    async def gen_while_editing(stat, diff):
+        (a / "src" / "late.py").write_text("late\n")
+        return "Only code.py"
+
+    (a / "src" / "code.py").write_text("v3\n")
+    res = await gitops.commit_push(a, "", gen_while_editing)
+    files = await gitops.git(a, "show", "--name-only", "--format=", "HEAD")
+    assert files.split() == ["src/code.py"] and (a / "src" / "late.py").exists()
+    assert "src/late.py" in await gitops.git(a, "status", "--porcelain")
+
+    async def gen_while_staging(stat, diff):
+        (a / "src" / "later.py").write_text("later\n")
+        await gitops.git(a, "add", "src/later.py")
+        return "Never"
+
+    (a / "src" / "code.py").write_text("v4\n")
+    with pytest.raises(ValueError, match="index_changed"):
+        await gitops.commit_push(a, "", gen_while_staging)
+    assert (await gitops.log(a))[0]["subject"] == "Only code.py"
+    await gitops.commit_push(a, "late too")
     # nothing to commit but a remote: only pushes
     res = await gitops.commit_push(a, "")
     assert res["hash"] is None and res["pushed"]
