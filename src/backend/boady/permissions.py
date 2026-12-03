@@ -41,7 +41,8 @@ GIT_ALLOWED = {
 }
 # Options that write files or run programs: refused for every git subcommand.
 GIT_DENY_OPTS = ("--output", "--output-directory", "--upload-pack", "--receive-pack", "--exec",
-                 "--ext-diff", "--open-files-in-pager", "--config-env", "--template", "--separate-git-dir")
+                 "--ext-diff", "--open-files-in-pager", "--config-env", "--template", "--separate-git-dir",
+                 "--chmod")  # --chmod: an executable file is half of running a program (code review #39)
 # Their short forms, per subcommand (also inside a cluster such as ``-ix``), and the short
 # options of that subcommand that take a value: a cluster ends at the first of them
 # (``grep -eOrder`` is the pattern "Order", not -O; code review #16).
@@ -285,6 +286,51 @@ def _args_leave_root(argv: list[str], root: Path) -> bool:
     return False
 
 
+# Merge strategies: git runs ``git-merge-<name>``, so a name like ``x/../hook.sh`` runs a
+# program from the project (code review #39). Only the built-in strategies are accepted.
+GIT_STRATEGIES = {"ort", "recursive", "resolve", "octopus", "ours", "subtree"}
+GIT_STRATEGY_SUBS = {"merge", "rebase", "cherry-pick", "revert", "pull"}
+# subcommands whose short -s is the strategy, and their short options that take a value
+GIT_STRATEGY_SHORT = {"merge": "mFsXS", "rebase": "sXSCx", "pull": "sXSm"}
+
+
+def _bad_strategy(sub: str, args: list[str]) -> str | None:
+    if sub not in GIT_STRATEGY_SUBS:
+        return None
+    short = GIT_STRATEGY_SHORT.get(sub, "")
+    want = False
+    for a in args:
+        if want:
+            if a not in GIT_STRATEGIES:
+                return a
+            want = False
+            continue
+        if a == "--":
+            break
+        if a.startswith("--"):
+            name, eq, value = a.partition("=")
+            if len(name) >= 5 and "--strategy".startswith(name):
+                if eq:
+                    if value not in GIT_STRATEGIES:
+                        return value
+                else:
+                    want = True
+            continue
+        if a.startswith("-") and short:
+            for i, ch in enumerate(a[1:], 1):
+                if ch == "s":
+                    value = a[i + 1 :]
+                    if value:
+                        if value not in GIT_STRATEGIES:
+                            return value
+                    else:
+                        want = True
+                    break
+                if ch in short:
+                    break
+    return "(missing)" if want else None
+
+
 def _config_read(args: list[str]) -> bool:
     """Only ``git config <read-flag> [name [pattern]]``: git stops reading options at the
     first name, so a read flag after it does nothing (``git config diff.external cmd --get``
@@ -358,6 +404,9 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
         denied = _denied_option(argv[1], a)
         if denied:
             return f"git option {denied} is not allowed (it writes files or runs programs)."
+    strategy = _bad_strategy(argv[1], argv[2:])
+    if strategy:
+        return f"git merge strategy {strategy!r} is not allowed (only {', '.join(sorted(GIT_STRATEGIES))})."
     if _local_repo_arg(root, argv[1], argv[2:]):
         return "git may only push to, fetch from or add network repositories (https://, ssh://, git://, host:path) or configured remotes, not a path or file: URL on this computer."
     if _args_leave_root(argv, root):

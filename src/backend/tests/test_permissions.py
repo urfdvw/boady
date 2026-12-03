@@ -339,3 +339,25 @@ def test_dash_arguments_are_paths_too(tmp_path):
                 "git commit --message=/etc/is/text", "git log --format=%h..%s", "git mv -f -- a.py src/b.py"):
         assert hard_block("Bash", {"command": cmd}, root) is None, cmd
 
+
+def test_only_builtin_merge_strategies(tmp_path):
+    """Code review #39: git runs git-merge-<strategy>; x/../hook.sh ran a program of the project."""
+    root = tmp_path / "proj"
+    (root / ".git").mkdir(parents=True)
+    for cmd in (
+        "git cherry-pick --strategy=x/../hook.sh side",
+        "git cherry-pick --strategy x/../hook.sh side",
+        "git revert --strategy=x HEAD",
+        "git merge -s x/../hook.sh side",
+        "git merge -sx/../hook.sh side",
+        "git merge -ns x side",
+        "git rebase -s x main",
+        "git pull --rebase -s x origin main",
+        "git merge --strat=x side",
+        "git merge -s",
+        "git add --chmod=+x hook.sh",
+    ):
+        assert hard_block("Bash", {"command": cmd}, root), cmd
+    for cmd in ("git merge -s ort side", "git merge --strategy=ours side", "git cherry-pick -s side", "git revert -s HEAD",
+                "git merge -X theirs side", "git rebase --strategy-option=theirs main", "git merge --no-ff -m 'msg' side"):
+        assert hard_block("Bash", {"command": cmd}, root) is None, cmd
