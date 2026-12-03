@@ -76,6 +76,19 @@ def test_hard_block_tools(tool, inp, blocked):
         ("git push --receive-pack=evil", True),
         ("git fetch --upload-pack=evil origin", True),
         ("git diff --ext-diff", True),
+        # short and abbreviated forms of options that run programs (code review 2026-12-03, #1)
+        ('git rebase -x "touch PWN" HEAD~1', True),
+        ('git rebase -ix "touch PWN" HEAD~1', True),
+        ("git rebase --exe=x HEAD~1", True),
+        ("git grep -Opython3 -e open evil.py", True),
+        ("git grep -nO -e open", True),
+        ("git grep --open-files", True),
+        ('git fetch --upload-pa="touch PWN" .', True),
+        ("git push --receive=evil", True),
+        ("git log --out=x", True),
+        ("git grep -n -e open", False),
+        ("git rebase -i HEAD~1", False),
+        ("git log --oneline -O src/order.txt", False),
     ],
 )
 def test_hard_block_bash(cmd, blocked):

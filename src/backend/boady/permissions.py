@@ -42,6 +42,8 @@ GIT_ALLOWED = {
 # Options that write files or run programs: refused for every git subcommand.
 GIT_DENY_OPTS = ("--output", "--output-directory", "--upload-pack", "--receive-pack", "--exec",
                  "--ext-diff", "--open-files-in-pager", "--config-env", "--template", "--separate-git-dir")
+# Their short forms, per subcommand (also inside a cluster such as ``-ix``).
+GIT_DENY_SHORT = {"rebase": "x", "grep": "O"}
 GIT_CONFIG_READ = ("--get", "--get-all", "--get-regexp", "--list", "-l")
 SHELL_META = (";", "&", "|", "`", "$(", ">", "<", "\n", "\r")
 GIT_GLOBAL_OK = "--literal-pathspecs"  # the one git global option the agent may use (D48)
@@ -138,6 +140,22 @@ def _args_leave_root(argv: list[str], root: Path) -> bool:
     return False
 
 
+def _denied_option(sub: str, a: str) -> str | None:
+    """The forbidden option ``a`` stands for, if any. git accepts any unambiguous
+    abbreviation of a long option (``--upload-pa``) and the short forms (``-x``)."""
+    if a.startswith("--"):
+        name = a.split("=", 1)[0]
+        if len(name) > 2:
+            for opt in GIT_DENY_OPTS:
+                if opt.startswith(name):
+                    return opt
+        return None
+    letter = GIT_DENY_SHORT.get(sub)
+    if letter and a.startswith("-") and letter in a[1:]:
+        return f"-{letter}"
+    return None
+
+
 def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
     """Reason to refuse outright (PreToolUse), or None. The same at both levels."""
     if tool.startswith(MCP_PREFIX) or tool == "TodoWrite":
@@ -163,8 +181,9 @@ def hard_block(tool: str, inp: dict[str, Any], root: Path) -> str | None:
     if argv[1] == "config" and not any(a in GIT_CONFIG_READ for a in argv[2:]):
         return "Changing git config is not allowed."
     for a in argv[2:]:
-        if a.split("=", 1)[0] in GIT_DENY_OPTS:
-            return f"git option {a.split('=', 1)[0]} is not allowed (it writes files or runs programs)."
+        denied = _denied_option(argv[1], a)
+        if denied:
+            return f"git option {denied} is not allowed (it writes files or runs programs)."
     if _args_leave_root(argv, root):
         return "outside_project: an argument points outside the project."
     return None
