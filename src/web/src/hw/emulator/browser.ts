@@ -273,11 +273,12 @@ async function firmwareOf(b: VirtualBoard, env: EmulatorEnv): Promise<Uint8Array
   return checkFirmware(new Uint8Array(await res.arrayBuffer()), file);
 }
 
-/** Start a virtual board: its saved flash (files kept), or its firmware freshly flashed. */
+/** Start a virtual board: its saved flash (firmware and files), or, the first time, its
+ * firmware freshly flashed; the image is saved at once, so the board keeps that firmware. */
 export async function startBoard(b: VirtualBoard, env: EmulatorEnv = browserEnv()): Promise<EmulatorLink> {
   const saved = await loadFlash(b.id);
   const flash = saved && saved.length === FLASH_SIZE ? saved : null;
-  const firmware = await firmwareOf(b, env);
+  const firmware = flash ? null : await firmwareOf(b, env);
   const worker = env.worker();
   const host = new WorkerHost(worker);
   // Switches left on in the Emulator tab are part of the start parameters: the worker applies
@@ -290,5 +291,7 @@ export async function startBoard(b: VirtualBoard, env: EmulatorEnv = browserEnv(
     host.stop();
     throw e;
   }
-  return new EmulatorLink(host, { runtime: b.runtime, firmware: b.firmwareLabel, board: b.id }, (f) => saveFlash(b.id, f));
+  const link = new EmulatorLink(host, { runtime: b.runtime, firmware: b.firmwareLabel, board: b.id }, (f) => saveFlash(b.id, f));
+  if (!flash) await saveFlash(b.id, await host.flash());
+  return link;
 }

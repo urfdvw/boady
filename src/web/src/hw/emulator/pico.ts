@@ -31,8 +31,8 @@ export function loadUf2(uf2: Uint8Array, flash: Uint8Array): void {
 }
 
 export interface PicoOptions {
-  /** The firmware UF2 (used when ``flash`` is not given). */
-  firmware: Uint8Array;
+  /** The firmware UF2, flashed only when ``flash`` is not given (a new board). */
+  firmware?: Uint8Array | null;
   /** A saved flash image from a previous run (its filesystem is kept). */
   flash?: Uint8Array;
   /** 8-byte flash unique ID: the board UID the firmware reports. */
@@ -90,13 +90,16 @@ export class PicoMachine {
     const mcu = this.sim.rp2040;
     mcu.logger = new ConsoleLogger(LogLevel.Error);
     mcu.loadBootrom(bootromB1);
+    // A saved image is the whole board, firmware included: a virtual board is flashed once,
+    // when it is new, and never again (D52; code review #8: it got boady's current built-in
+    // firmware at every start while its recorded version stayed the old one).
     if (opts.flash) {
       if (opts.flash.length !== FLASH_SIZE) throw new Error("saved flash image has the wrong size");
       mcu.flash.set(opts.flash);
+    } else {
+      if (!opts.firmware) throw new Error("a new board needs its firmware");
+      loadUf2(opts.firmware, mcu.flash);
     }
-    // Always (re)write the firmware: a saved image keeps its filesystem (the UF2 does not cover
-    // it) but gets the current firmware, e.g. after boady updates the pinned version.
-    loadUf2(opts.firmware, mcu.flash);
     const ssi = Object.values(mcu.peripherals).find((p) => (p as object).constructor.name === "RPSSI") as unknown as {
       uniqueId: Uint8Array;
       txBuffer: number[];

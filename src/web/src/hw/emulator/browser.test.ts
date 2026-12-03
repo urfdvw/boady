@@ -157,7 +157,31 @@ describe("virtual boards in IndexedDB (D52)", () => {
     expect(w.sent[0].firmware.length).toBe(uf2().length);
     expect(toHex(w.sent[0].uid)).toBe(b.uid);
     w.reply({ type: "ready" });
+    // a new board: the freshly flashed image is saved at once
+    for (let i = 0; i < 50 && !w.sent.some((m) => m.type === "flash"); i++) await new Promise((r) => setTimeout(r, 10));
+    const req = w.sent.find((m) => m.type === "flash");
+    w.reply({ type: "flash", id: req.id, flash: new Uint8Array(2 * 1024 * 1024).fill(7) });
     expect((await started).emulated).toEqual({ runtime: "micropython", firmware: "my.uf2", board: b.id });
+    expect((await loadFlash(b.id))![0]).toBe(7);
+  });
+
+  it("a board with a saved image is never flashed again (D52, code review #8)", async () => {
+    const b = await createBoard({ name: "kept", runtime: "circuitpython" });
+    await saveFlash(b.id, new Uint8Array(2 * 1024 * 1024).fill(9));
+    let fetched = 0;
+    const w = new FakeWorker();
+    const started = startBoard(b, {
+      fetch: async () => (fetched++, { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }),
+      worker: () => w,
+      storage: null,
+    });
+    for (let i = 0; i < 50 && !w.sent.some((m) => m.type === "start"); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(w.sent[0].firmware).toBeNull();
+    expect(w.sent[0].flash[0]).toBe(9);
+    expect(fetched).toBe(0);
+    w.reply({ type: "ready" });
+    await started;
+    expect(w.sent.some((m) => m.type === "flash")).toBe(false);
   });
 });
 
@@ -198,6 +222,8 @@ describe("saved switches (review 8, finding 5)", () => {
     expect(w.sent.map((m) => m.type)).toEqual(["start"]);
     expect(w.sent[0].inputs).toEqual([[14, false], [3, true]]);
     w.reply({ type: "ready" });
+    for (let i = 0; i < 50 && !w.sent.some((m) => m.type === "flash"); i++) await new Promise((r) => setTimeout(r, 10));
+    w.reply({ type: "flash", id: w.sent.find((m) => m.type === "flash").id, flash: new Uint8Array(2 * 1024 * 1024) });
     const link = await started;
     expect(link.emulated.board).toBe(board.id);
   });
