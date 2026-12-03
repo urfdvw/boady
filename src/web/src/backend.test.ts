@@ -59,6 +59,18 @@ describe("backend client review fixes", () => {
     expect(released).toBe(1); // code review, #23
   });
 
+  it("forgets approvals across a reconnect; the backend re-sends those still waiting (code review #27)", () => {
+    const { b, conn } = setup();
+    conn.onMessage({ type: "permission_request", request_id: "r1", kind: "tool", tool: "x", input: {} });
+    conn.onMessage({ type: "permission_request", request_id: "r2", kind: "tool", tool: "y", input: {} });
+    expect(b.pending.size).toBe(2);
+    conn.onClose();
+    conn.onOpen();
+    conn.onMessage({ type: "hello.ok" });
+    conn.onMessage({ type: "permission_request", request_id: "r2", kind: "tool", tool: "y", input: {} });
+    expect([...b.pending.keys()]).toEqual(["r2"]);
+  });
+
   it("action ids differ between page loads (review 2, finding 7)", () => {
     const a = setup();
     const b = setup();

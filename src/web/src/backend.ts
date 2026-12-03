@@ -222,6 +222,7 @@ export class Backend {
     switch (m.type) {
       case "hello.ok":
         this.selectRequired = null; // re-sent by the backend if still pending
+        this.pending.clear(); // likewise: approvals answered or dropped meanwhile must not stay (code review, #27)
         this.set({ status: "connected" });
         this.hw.onConnected?.();
         break;
