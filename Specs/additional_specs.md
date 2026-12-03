@@ -17,6 +17,7 @@ Technical and design decisions made during implementation (spec「交接说明�
 | File workflow & permissions (D49, D50) | **Implemented 2026-12-03** (handoff `Specs/handoff_files_and_permissions.md`, decisions D53–D57): backend and frontend tests pass; end to end with a virtual board and real Claude on both firmwares; UI checked in headless Chromium. Real-board checks: checklists below. |
 | Project workflow & virtual boards (D51, D52) | **Implemented 2026-12-03** together with the file workflow (handoff `Specs/handoff_project_workflow.md`, decisions D58–D61); same verification. Real-board checks: "Project workflow manual checklist" below. |
 | Phase 4–5 | Not started. |
+| Open items for Master | Everything awaiting Master (device checks, real-session checks, decisions to confirm) is listed in "Open items for Master" below. |
 
 Phase 1 does not depend on any pre-check result (desktop, no hardware), so it was built first.
 
@@ -223,6 +224,30 @@ Phase 1 does not depend on any pre-check result (desktop, no hardware), so it wa
 
 **D62 — What the agent's git and library tools may reach (implementation, code review round 2).** push / fetch / pull may name only a configured remote (from the project's `.git/config`) or a network URL (`https://`, `http://`, `ssh://`, `git://`, `host:path`), in their first positional argument or `--repo`; `remote add` / `set-url` only a network URL. A local path, a `file:` URL or a name that is not a remote is refused: git would run the hooks and config of a repository planted in the project (#21, #34). Other positionals are refspecs and are not checked as paths, so a branch named like a directory works (#37). Second guard: the agent's environment sets `protocol.file.allow=never` through `GIT_CONFIG_COUNT`/`KEY`/`VALUE`. Writes into any `.git` path part (nested repositories too) are refused. `git config` only reads, and only the project's own config: `git config --local <--get|--get-all|--get-regexp|--list|-l> [name [pattern]]` (#20, #35: without `--local` git also reads the user's global config, which can hold tokens). MicroPython library installs (mpremote's mip) never read local files and download only https URLs on public addresses, redirects included (#22, #36). A path with a `.git` part (any case, trailing dots or spaces ignored) is never mirrored, saved, discarded or installed: it is in the shared sync exclusions (`folded_names`), so the board cannot plant `src/.git` (#40). Likewise a file named `HEAD` (`folded_file_names`, last path part only): the agent cannot Write, Edit or `git mv` one and it is never synced or installed, since without it no folder is a bare repository whose config a git started there would run (#45). Accepted risk: content git itself brings in (a fetch and merge from a network repository) can still contain such a folder; boady runs git only in the project root, where `.git` is found first, so only a git started inside that folder by someone else would run it.
 
+## Open items for Master (verification and confirmation)
+
+Everything that so far could only be checked by Master, in one place (collected 2026-12-03 from every report). Detailed steps are in the checklists below; items without a checklist have their steps here.
+
+**On devices and hardware (checklists below)**
+- Pre-check item 5: `claude setup-token` in Termux (only `/login` is verified); also record the Termux build. specs.md 待定 also lists Claude Code with RUN_COMMAND on Termux's Play build.
+- Phase 1 manual checklist (desktop, no hardware), including the Chinese UI switch (item 10).
+- Phase 2 checklist on a CircuitPython board (rewritten for D49–D61; Master ran the earlier version on 2026-11-24). It covers the MSC write-cache risk (D21, item 9) and a real circup download (item 14), which could not be tested here.
+- Phase 3 checklist on a MicroPython board: the phase's acceptance is still open. Item 2 also verifies D23 (DTR/RTS asserted must not reset an ESP32 with a USB-serial chip).
+- Virtual board checklist, including pinch zoom on a touch screen (item 9).
+- Project workflow checklist: first-start login with `setup-token` (could not be tried here, the session was already logged in; D58), auto-connect, the four CircuitPython filesystem cases, MicroPython, first sync in each direction, unplugging during a turn, bindings.
+- Phase 4–5 checklist (APK): soft-keyboard typing in the Serial terminal, two tabs at once by touch, the soft keyboard with a split.
+- Usability: the tabs' inner layouts are first drafts to be refined after Master tries them (specs.md 待定; usability pass in the status table).
+
+**In a real Claude session (could not be verified by tests or reviews, code review rounds 2–3)**
+1. *The agent's git setting reaches its Bash (D62, #21, #34).* boady passes `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=protocol.file.allow`, `GIT_CONFIG_VALUE_0=never` in the Claude Code environment; whether the CLI hands them on to the Bash tool is unverified. Check: while a turn runs, find the `claude` process boady started and look at its environment (Linux: `tr '\0' '\n' < /proc/<pid>/environ | grep GIT_CONFIG`; macOS: `ps eww <pid>`); the three values must be there.
+2. *Stop ends a running board tool (#43, #47).* Ask Claude to wait about a minute for REPL output that never comes (`read_repl` with a long `timeout_ms`) and press Stop: the turn ends within a few seconds, not after the minute. Whether the CLI cancels an in-flight MCP call on interrupt is unknown; the Stop count of #47 blocks later board requests either way.
+3. *Glob and Grep do not follow a link out of the project (review round 3, not checkable here: the CLI is a compiled binary).* Put a symbolic link inside the project to a folder outside it that holds a file with a unique word (a link can arrive through a pulled commit); ask Claude to search the project for that word with Grep and to list files with Glob: neither may show the outside file.
+
+**Decisions waiting for Master's confirmation**
+- D20: serial write access remounts only as a fallback (spec deviation; implemented, approval not recorded).
+- D57: with a remote and nothing to commit, the 提交并推送 button reads "Push" and pushes earlier commits; specs.md still says the tab has only the two buttons 「拉取」 and 「提交并推送」.
+- D51/D58, written by Clover from Master's answers of 2026-12-03 and implemented: the first-start login covers Claude only (GitHub is needed only for cloning private repositories and publishing); Claude counts as logged in when the long-lived token file exists or the Claude Code CLI itself reports a login.
+
 ## Pre-check checklist (needs Master)
 
 Record each result below. If any step fails, stop and report before phase 2. (Results: see the next section.)
@@ -330,3 +355,5 @@ Use a native-USB board (e.g. Raspberry Pi Pico / Pico W) and, if available, an E
 ## Phase 4–5 manual checklist (APK on the Pixel; started early, extended when the APK exists)
 
 1. **Typing in the Serial terminal with the soft keyboard (D46, review 12).** The input line is gone, so on the phone all typing goes into xterm.js, whose Android IME support (composition, autocorrect, suggestions) has been uneven. Check: letters, digits, symbols, Enter, Backspace, a word picked from the suggestion bar, and Gboard's autocorrect replacing a word; each must reach the board exactly once. If this cannot be made reliable, bring back an input line for touch screens only (spec change first).
+2. **Two tabs at once by touch (specs.md「UI 初步设计」, D18).** Touch and hold two tab buttons with two fingers at the same time: both open, side by side. Tested only as logic so far (phase 1 report); phone Chrome is not a target (D18), so this is checked in the APK.
+3. **Soft keyboard with a top/bottom split (specs.md「软键盘」).** Portrait, two tabs open: tap into one half's text field; while the keyboard is up only that half is shown, and the layout does not switch to landscape even if the visible area becomes wider than tall. Keyboard down: the split returns. Landscape and a single tab: nothing special happens. Not tried on a real device yet (phase 1 report).
