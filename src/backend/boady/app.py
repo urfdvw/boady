@@ -320,8 +320,8 @@ class App:
                 await self.on_device_detached()
             elif t == "device.update":
                 d = self.bridge.device
-                if msg.get("channel") in ("msc", "serial", None):
-                    d.channel = msg.get("channel")
+                if "channel" in msg and msg["channel"] in ("msc", "serial", None):
+                    d.channel = msg["channel"]  # an update without it (fs only) keeps it
                 if msg.get("fs") in ("serial", "msc", "switch"):
                     first = d.fs is None
                     d.fs = msg.get("fs")

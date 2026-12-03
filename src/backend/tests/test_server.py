@@ -338,6 +338,18 @@ async def test_a_circuitpython_board_changes_nothing_until_its_filesystem_step(e
     assert sel["reason"] == "unknown_board" and app.project is None
 
 
+async def test_a_filesystem_update_keeps_the_channel(env, fake_client):
+    app, client = env
+    ws = await connect(client, app.token)
+    await board_and_project(ws)
+    await ws.send({"type": "device.update", "channel": "msc"})
+    await ws.wait(lambda m: m["type"] == "state" and m["device"].get("channel") == "msc")
+    await ws.send({"type": "device.update", "fs": "msc"})
+    await ws.send({"type": "hello"})
+    st = await ws.wait(lambda m: m["type"] == "state" and m["device"].get("fs") == "msc")
+    assert st["device"]["channel"] == "msc"
+
+
 async def test_another_board_closes_the_project(env, fake_client):
     app, client = env
     fake_client.script = None
