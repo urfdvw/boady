@@ -40,6 +40,8 @@ async def attach_real(ws, files=None):
     """A real board (identified by the fake Claude) answering hw requests from ``files``."""
     ws.board = dict(files or {})
     await ws.send({"type": "device.attached", "usb": {"vid": 0x239A, "pid": 0x80F4}, "ports": ["repl", "data"]})
+    # the connect flow's CircuitPython filesystem step (D60); kept until identification ends
+    await ws.send({"type": "device.update", "fs": "serial"})
 
 
 async def project_on_real_board(ws, files, name="p1"):

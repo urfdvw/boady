@@ -319,10 +319,17 @@ class App:
             elif t == "device.detached":
                 await self.on_device_detached()
             elif t == "device.update":
+                d = self.bridge.device
                 if msg.get("channel") in ("msc", "serial", None):
-                    self.bridge.device.channel = msg.get("channel")
+                    d.channel = msg.get("channel")
                 if msg.get("fs") in ("serial", "msc", "switch"):
-                    self.bridge.device.fs = msg.get("fs")
+                    first = d.fs is None
+                    d.fs = msg.get("fs")
+                    pending = self._identify_task is not None and not self._identify_task.done()
+                    if first and d.uid and d.runtime == "circuitpython" and not d.identifying and not pending:
+                        # the CircuitPython connect flow is complete (D51): now the project
+                        # (a task still pending from the attach sees the access itself)
+                        self._identify_task = self._spawn(self.project_for_device())
                 await self.push_state()
             elif t and t.startswith("project.") or t == "action":
                 await self.on_action(msg, conn)
@@ -428,10 +435,14 @@ class App:
         await self.project_for_device()
 
     async def project_for_device(self) -> None:
-        """Spec「项目工作流 / 连接完成后」and「中途断开」."""
+        """Spec「项目工作流 / 连接完成后」and「中途断开」. A CircuitPython board is connected
+        only once the frontend reports its filesystem access (code review #11): until then
+        nothing is opened, closed or rebound (a board left on the help page changes nothing)."""
         d = self.bridge.device
         uid, runtime = d.uid, d.runtime
         if not uid:
+            return
+        if runtime == "circuitpython" and not d.fs:
             return
         if runtime not in PROJECT_TYPES:
             d.error = f"unsupported_runtime: {runtime}"

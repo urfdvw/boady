@@ -90,6 +90,8 @@ async def attach_virtual(ws, files=None, runtime="circuitpython", uid=VIRTUAL_UI
     ws.board = dict(files or {})
     await ws.send({"type": "device.attached", "usb": {}, "ports": ["repl"],
                    "virtual": {"id": board_id, "uid": uid, "runtime": runtime, "version": "10.3.2", "mpy": 6}})
+    if runtime == "circuitpython":
+        await ws.send({"type": "device.update", "fs": "switch"})  # the filesystem step (D60)
 
 
 async def board_and_project(ws, name="p", runtime="circuitpython", files=None, rid="create", uid=VIRTUAL_UID):
@@ -314,6 +316,26 @@ async def test_disconnect_keeps_the_project_and_the_same_board_resumes(env, fake
     await attach_virtual(ws, ws.board)
     await ws.wait(lambda m: m["type"] == "state" and m["device"]["attached"] and (m["project"] or {}).get("id") == pid)
     assert app.session.running and not fake_client.instances[-1].interrupted
+
+
+async def test_a_circuitpython_board_changes_nothing_until_its_filesystem_step(env, fake_client):
+    """Code review #11: the project is opened, closed or rebound only once the connect
+    flow is complete; a board left on the help page ("none" is never sent) changes nothing."""
+    app, client = env
+    fake_client.script = None
+    ws = await connect(client, app.token)
+    pid = await board_and_project(ws)
+    await ws.send({"type": "device.detached"})
+    await ws.wait(lambda m: m["type"] == "state" and not m["device"]["attached"])
+    ws.board = {}
+    await ws.send({"type": "device.attached", "usb": {}, "ports": ["repl"],
+                   "virtual": {"id": "v2", "uid": "0000000000000002", "runtime": "circuitpython", "version": "10.3.2", "mpy": 6}})
+    await ws.wait(lambda m: m["type"] == "state" and m["device"].get("uid") == "0000000000000002")
+    await asyncio.sleep(0.2)
+    assert app.project is not None and app.project.id == pid
+    await ws.send({"type": "device.update", "fs": "switch"})
+    sel = await ws.wait(lambda m: m["type"] == "project.select_required")
+    assert sel["reason"] == "unknown_board" and app.project is None
 
 
 async def test_another_board_closes_the_project(env, fake_client):
