@@ -89,6 +89,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     setConflicted(v);
   };
   const restoreP = useRef<Promise<void>>(Promise.resolve());
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const [kept, setKept] = useState<string | null>(initial?.kept ?? null);
   const keptRef = useRef(kept);
   keptRef.current = kept;
@@ -106,6 +107,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     const p = restored.path;
     const draft = restored.text !== restored.saved ? restored.text : null;
     const seq = ++live.current.seq;
+    setRestoreFailed(false);
     return call("file.read", { path: p })
       .then((f: { text?: string; binary?: boolean; size?: number }) => {
         if (live.current.seq !== seq || live.current.path !== p) return; // another file was opened
@@ -130,7 +132,10 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
           setConflict(true); // shown with its two choices above the editor (#76)
         }
       })
-      .catch((e: any) => setNote({ ok: false, text: translateError(lang, e.message) }));
+      .catch((e: any) => {
+        setRestoreFailed(true);
+        setNote({ ok: false, text: translateError(lang, e.message) });
+      });
   };
   useEffect(() => {
     if (initial && initial.file.text !== undefined) restoreP.current = restore();
@@ -498,7 +503,16 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
               <DiffView diff={diff || t("files.noDiff")} />
             </div>
           ) : restoring ? (
-            <div className="empty">{t("common.loading")}</div>
+            restoreFailed ? (
+              // retried here, in both layouts: in portrait the tree is not shown (#79)
+              <div className="empty">
+                <button className="btn" onClick={() => open(path, false)}>
+                  {t("files.retryRead")}
+                </button>
+              </div>
+            ) : (
+              <div className="empty">{t("common.loading")}</div>
+            )
           ) : file?.binary ? (
             <>
               <div className="empty">{t("files.binary", { size: file.size ?? 0 })}</div>

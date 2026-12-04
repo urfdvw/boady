@@ -291,7 +291,8 @@ it("a failed read on reopening keeps the editor closed and says why (code review
   const host = render(b);
   await act(async () => sleep(10));
   expect(editorText(host)).toBeNull();
-  expect(host.textContent).toContain("Loading");
+  expect(host.textContent).not.toContain("Loading");
+  expect(host.textContent).toContain(translate("en", "files.retryRead"));
   expect(host.querySelector(".notice.error")).not.toBeNull();
   b.action = action;
   await click(host, "code.py"); // opening it again reads it
@@ -635,4 +636,39 @@ it("a draft in conflict offers both choices in the editor, also in portrait (cod
   // chosen: going back is no longer refused
   await act(async () => (host.querySelector(`button[title="${translate("en", "common.back")}"]`) as HTMLElement).click());
   expect(editorText(host)).toBeNull();
+});
+
+it("a failed restore can be retried in the editor, also in portrait (code review #79)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-ae", disk);
+  setOpen("files-ae", { path: "src/code.py", file: { text: "v1" }, text: "draft", saved: "v1" });
+  const action = b.action;
+  let fail = true;
+  b.action = async (name: string, p: any) => {
+    if (name === "file.read" && fail) throw new Error("project_changed: x");
+    return action(name, p);
+  };
+  const host = render(b, false);
+  await act(async () => sleep(10));
+  // the tree is not shown and going back is refused: the button is the way to retry
+  await act(async () => (host.querySelector(`button[title="${translate("en", "common.back")}"]`) as HTMLElement).click());
+  expect(host.textContent).toContain("could not be checked against the disk yet");
+  await act(async () => button(host, "files.retryRead")!.click()); // fails again: still offered
+  expect(button(host, "files.retryRead")).toBeDefined();
+  fail = false;
+  let open: () => void = () => {};
+  b.readGate = new Promise<void>((r) => (open = r));
+  await act(async () => {
+    button(host, "files.retryRead")!.click();
+    await sleep(10);
+  });
+  expect(button(host, "files.retryRead")).toBeUndefined(); // being read
+  expect(host.textContent).toContain("Loading");
+  b.readGate = null;
+  await act(async () => {
+    open();
+    await sleep(600);
+  });
+  expect(editorText(host)).toBe("draft");
+  expect(disk.text).toBe("draft");
 });
