@@ -497,6 +497,16 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
               </div>
             </div>
           )}
+          {kept !== null && (
+            // shown whatever the file is now: they keep the file open until discarded (code review #77)
+            <div className="kept-draft">
+              <div className="notice error">{t("files.draftKept", { path })}</div>
+              <pre className="diff-box">{kept}</pre>
+              <button className="btn" onClick={() => window.confirm(t("files.confirmDiscardKept")) && setKept(null)}>
+                {t("files.discardKept")}
+              </button>
+            </div>
+          )}
           {showDiff ? (
             <div className="diff-box">
               <div className="label">{t("files.diffHelp")}</div>
@@ -514,18 +524,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
               <div className="empty">{t("common.loading")}</div>
             )
           ) : file?.binary ? (
-            <>
-              <div className="empty">{t("files.binary", { size: file.size ?? 0 })}</div>
-              {kept !== null && (
-                <div className="kept-draft">
-                  <div className="notice error">{t("files.draftKept", { path: path ?? "" })}</div>
-                  <pre className="diff-box">{kept}</pre>
-                  <button className="btn" onClick={() => window.confirm(t("files.confirmDiscardKept")) && setKept(null)}>
-                    {t("files.discardKept")}
-                  </button>
-                </div>
-              )}
-            </>
+            <div className="empty">{t("files.binary", { size: file.size ?? 0 })}</div>
           ) : (
             <CodeEditor
               path={path}

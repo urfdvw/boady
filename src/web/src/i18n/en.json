@@ -53,7 +53,7 @@
   "files.useDisk": "Use the version on disk",
   "files.draftRestoreFirst": "{path} has edits that were not written and could not be checked against the disk yet; read it again first.",
   "files.retryRead": "Read the file again",
-  "files.draftKept": "{path} is no longer a text file on disk (or is too large to edit here). Your last edits, which had not been written, are below: copy what you need. They are kept until you discard them.",
+  "files.draftKept": "Your last edits of {path} were not written: the file was no longer a text file on disk (or too large to edit here). They are below: copy what you need. They are kept until you discard them.",
   "files.discardKept": "Discard these edits",
   "files.confirmDiscardKept": "Discard the edits shown? They cannot be recovered.",
   "files.keptFirst": "Copy or discard the kept edits of {path} first.",

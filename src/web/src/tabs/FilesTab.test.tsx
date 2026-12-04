@@ -672,3 +672,25 @@ it("a failed restore can be retried in the editor, also in portrait (code review
   expect(editorText(host)).toBe("draft");
   expect(disk.text).toBe("draft");
 });
+
+it("kept edits are shown and can be discarded when the file is text again (code review #77)", async () => {
+  const b = fake("files-af", { text: "text again" });
+  setOpen("files-af", { path: "src/code.py", file: { binary: true }, text: "", saved: "", kept: "my draft" });
+  const host = render(b);
+  await click(host, "code.py"); // opened again: it is text now
+  expect(editorText(host)).toBe("text again");
+  expect(host.querySelector(".kept-draft pre")?.textContent).toBe("my draft");
+  await click(host, "other.py");
+  expect(host.textContent).toContain("Copy or discard the kept edits of src/code.py first");
+  const confirm = window.confirm;
+  window.confirm = () => true;
+  try {
+    await act(async () => (host.querySelector(".kept-draft button") as HTMLElement).click());
+  } finally {
+    window.confirm = confirm;
+  }
+  expect(host.querySelector(".kept-draft")).toBeNull();
+  expect(getOpen("files-af")?.kept).toBeUndefined();
+  await click(host, "other.py");
+  expect(editorText(host)).toBe("other");
+});
