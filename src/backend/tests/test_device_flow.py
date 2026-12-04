@@ -490,3 +490,11 @@ def test_a_new_file_in_a_folder_of_another_spelling_is_refused():
     with pytest.raises(mcp_tools.HardwareError, match="save_case_collision: lib and Lib"):
         mcp_tools._check_spellings(["lib/a.py"], ["Lib/a.py"], board)
     mcp_tools._check_spellings(["lib/a.py", "lib/b.py"], ["Lib/a.py", "Lib/b.py"], board)  # the whole folder renamed
+    # code review #68: two new files in one batch, the folder spelled two ways
+    with pytest.raises(mcp_tools.HardwareError, match="save_case_collision: lib and Lib"):
+        mcp_tools._check_spellings(["Lib/a.py", "lib/b.py"], [], {})
+    with pytest.raises(mcp_tools.HardwareError, match="save_case_collision"):
+        mcp_tools._check_spellings(["a/X/1.py", "a/x/2.py"], [], {"code.py": "h"})
+    mcp_tools._check_spellings(["Lib/a.py", "Lib/b.py", "code.py"], [], {"Code.txt": "h"})
+    # spellings the board already holds side by side (MicroPython) do not block other saves
+    mcp_tools._check_spellings(["new.py"], [], {"Code.py": "h1", "code.py": "h2"})

@@ -166,32 +166,29 @@ def _check_spellings(need: list[str], delete: list[str], board: dict[str, str]) 
     """A new file whose name differs only in case or Unicode form from a board file that
     stays is the same file on a CircuitPython (FAT) board: writing it overwrites that
     file, and deleting the old spelling later deletes both (code review #41). Refused
-    unless both spellings are saved together (the deletion runs first)."""
-    staying: dict[str, list[str]] = {}
-    folders: dict[str, set[str]] = {}  # the folders of staying files, by key (code review #63)
-    for q in board:
-        if q not in delete:
-            staying.setdefault(sync.name_key(q), []).append(q)
-            parts = q.split("/")
-            for i in range(1, len(parts)):
-                d = "/".join(parts[:i])
-                folders.setdefault(sync.name_key(d), set()).add(d)
-    seen: dict[str, str] = {}
-    for p in need:
-        if p in board:
-            continue
-        key = sync.name_key(p)
-        other = [q for q in staying.get(key, []) if q != p] or ([seen[key]] if key in seen else [])
-        if other:
-            raise HardwareError(f"save_case_collision: {p} and {other[0]}")
-        # a folder of another spelling that stays: lib/a.py would land in Lib/ on the board
-        parts = p.split("/")
+    unless both spellings are saved together (the deletion runs first). The same for
+    every folder on the way, against the board's folders that stay and those of the
+    other new files (``Lib/a.py`` and ``lib/b.py`` would share one folder; #63, #68)."""
+    files: dict[str, str] = {}
+    folders: dict[str, str] = {}
+
+    def register(path: str, new: bool) -> None:
+        parts = path.split("/")
         for i in range(1, len(parts)):
             d = "/".join(parts[:i])
-            spelled = sorted(folders.get(sync.name_key(d), set()) - {d})
-            if spelled:
-                raise HardwareError(f"save_case_collision: {d} and {spelled[0]}")
-        seen[key] = p
+            other = folders.setdefault(sync.name_key(d), d)
+            if new and other != d:
+                raise HardwareError(f"save_case_collision: {d} and {other}")
+        other = files.setdefault(sync.name_key(path), path)
+        if new and other != path:
+            raise HardwareError(f"save_case_collision: {path} and {other}")
+
+    for q in board:
+        if q not in delete:
+            register(q, False)
+    for p in sorted(need):
+        if p not in board:
+            register(p, True)
 
 
 def _ready_mirror(ctx: ToolContext, m: Mirror) -> None:
