@@ -49,6 +49,8 @@
   "files.empty": "No files.",
   "files.draftConflict": "{path} changed on disk while the Files tab was closed, and your last edits had not been written. Your edits are shown and not written: typing writes them over the disk version; opening the file again shows the disk version instead.",
   "files.draftDropped": "{path} is no longer a text file on disk; your last edits, which had not been written, could not be kept.",
+  "files.draftChoose": "Choose what to keep for {path} first: type in it to keep your edits, or open it again to take the version on disk.",
+  "files.draftRestoreFirst": "{path} has edits that were not written and could not be checked against the disk yet; open it again to retry.",
   "files.binary": "Binary file ({size} bytes) — not shown.",
   "version.changes": "Changes",
   "version.noChanges": "No changes.",

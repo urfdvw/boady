@@ -64,14 +64,38 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   // changed meanwhile it stays in the editor unwritten, with a note, and stays a draft over
   // its own base across tab switches (#64) until the user chooses: typing writes it,
   // opening the file again shows the disk version.
-  const [restoring, setRestoring] = useState(!!restored && restored.file.text !== undefined);
+  // While a draft is not settled (being restored, or kept over a changed file) the file
+  // cannot be left: the store holds one open file per project, so opening another would
+  // drop the draft (code review #71). Opening the same file again retries a failed restore,
+  // or (in a conflict) takes the disk version.
+  const initial = useRef(restored).current;
+  const [restoring, setRestoringState] = useState(!!initial && initial.file.text !== undefined);
+  const restoringRef = useRef(restoring);
+  const setRestoring = (v: boolean) => {
+    restoringRef.current = v;
+    setRestoringState(v);
+  };
+  const [, setConflicted] = useState(false); // re-renders when it changes
   const conflict = useRef(false);
-  useEffect(() => {
-    if (!restored || restored.file.text === undefined) return;
+  const setConflict = (v: boolean) => {
+    conflict.current = v;
+    setConflicted(v);
+  };
+  const restoreP = useRef<Promise<void>>(Promise.resolve());
+  /** Why the open file may not be left yet, or null. */
+  const hold = (): string | null => {
+    const p = live.current.path;
+    if (!p) return null;
+    if (conflict.current) return t("files.draftChoose", { path: p });
+    if (restoringRef.current && initial && initial.text !== initial.saved) return t("files.draftRestoreFirst", { path: p });
+    return null;
+  };
+  const restore = (): Promise<void> => {
+    const restored = initial!;
     const p = restored.path;
     const draft = restored.text !== restored.saved ? restored.text : null;
     const seq = ++live.current.seq;
-    backend
+    return backend
       .action("file.read", { path: p })
       .then((f: { text?: string; binary?: boolean; size?: number }) => {
         if (live.current.seq !== seq || live.current.path !== p) return; // another file was opened
@@ -93,11 +117,14 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
         } else if (disk === restored.saved) {
           s.edit(draft);
         } else {
-          conflict.current = true;
+          setConflict(true);
           setNote({ ok: false, text: t("files.draftConflict", { path: p }) });
         }
       })
       .catch((e: any) => setNote({ ok: false, text: translateError(lang, e.message) }));
+  };
+  useEffect(() => {
+    if (initial && initial.file.text !== undefined) restoreP.current = restore();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // the project the open file was stored for (the store is per project)
@@ -128,7 +155,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     const f = await backend.action("file.read", { path: p });
     if (!readApplies(ticket, live.current)) return;
     setRestoring(false);
-    conflict.current = false; // the disk version was chosen
+    setConflict(false); // the disk version was chosen
     setPath(p);
     setFile(f);
     setText(f.text ?? "");
@@ -139,6 +166,13 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
 
   const open = async (p: string, isGhost: boolean) => {
     setNote(null);
+    await restoreP.current; // a restore on its way settles the draft first (#71)
+    if (restoringRef.current && initial && p === initial.path) {
+      restoreP.current = restore(); // the restore failed: opening the file retries it
+      return;
+    }
+    const why = p === live.current.path && conflict.current ? null : hold();
+    if (why) return setNote({ ok: false, text: why });
     try {
       await saver.current?.settle();
     } catch (e: any) {
@@ -347,6 +381,9 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
                 className="btn icon"
                 title={t("common.back")}
                 onClick={async () => {
+                  await restoreP.current;
+                  const why = hold();
+                  if (why) return setNote({ ok: false, text: why });
                   try {
                     await saver.current?.settle();
                   } catch (e: any) {
@@ -403,7 +440,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
               path={path}
               value={text}
               onChange={(v) => {
-                conflict.current = false; // typing chose the draft
+                if (conflict.current) setConflict(false); // typing chose the draft
                 live.current.text = v;
                 setText(v);
                 saver.current?.edit(v);

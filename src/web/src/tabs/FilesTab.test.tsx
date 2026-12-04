@@ -10,7 +10,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import type { Backend } from "../backend";
 import { I18nContext, translate } from "../i18n";
-import { setOpen } from "../state/drafts";
+import { getOpen, setOpen } from "../state/drafts";
 import { FilesTab } from "./FilesTab";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -324,5 +324,53 @@ it("a comparison that failed is shown, not taken for no differences (code review
   (b.state.board as any).error = "src_unreadable: cannot read 'lib' in the project's src/: Permission denied";
   const host = render(b);
   expect(host.querySelector(".notice.error")?.textContent).toContain(translate("en", "err.src_unreadable"));
+});
+
+it("opening another file while a draft is restored waits for it, then keeps the draft (code review #71)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-q", disk);
+  setOpen("files-q", { path: "src/code.py", file: { text: "v1" }, text: "draft", saved: "v1" });
+  let open: () => void = () => {};
+  b.readGate = new Promise<void>((r) => (open = r));
+  const host = render(b);
+  await act(async () => sleep(10));
+  const clicked = click(host, "other.py"); // during Loading
+  await act(async () => sleep(10));
+  b.readGate = null;
+  await act(async () => open());
+  await clicked;
+  await act(async () => sleep(10));
+  expect(disk.text).toBe("draft"); // the draft was written before leaving the file
+  expect(editorText(host)).toBe("other");
+});
+
+it("a draft in conflict, or one whose restore failed, keeps its file open (code review #71)", async () => {
+  const disk = { text: "changed by Claude" };
+  const b = fake("files-r", disk);
+  setOpen("files-r", { path: "src/code.py", file: { text: "v1" }, text: "draft", saved: "v1" });
+  const host = render(b);
+  await act(async () => sleep(10));
+  await click(host, "other.py");
+  expect(editorText(host)).toBe("draft");
+  expect(host.textContent).toContain("Choose what to keep for src/code.py first");
+  expect(getOpen("files-r")).toMatchObject({ path: "src/code.py", text: "draft", saved: "v1" });
+  // a failed restore: the same, and opening the file again retries it
+  const c = fake("files-s", { text: "v1" });
+  setOpen("files-s", { path: "src/code.py", file: { text: "v1" }, text: "draft", saved: "v1" });
+  const action = c.action;
+  c.action = async (name: string, p: any) => {
+    if (name === "file.read") throw new Error("project_changed: x");
+    return action(name, p);
+  };
+  const h2 = render(c);
+  await act(async () => sleep(10));
+  await click(h2, "other.py");
+  expect(h2.textContent).toContain("could not be checked against the disk yet");
+  expect(getOpen("files-s")).toMatchObject({ path: "src/code.py", text: "draft" });
+  c.action = action;
+  await click(h2, "code.py");
+  await act(async () => sleep(600));
+  expect(editorText(h2)).toBe("draft");
+  expect(c.writes).toEqual(["draft"]);
 });
 
