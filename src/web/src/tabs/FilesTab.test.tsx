@@ -32,6 +32,8 @@ function fake(projectId: string, disk: { text: string }) {
     },
     holdWrites: false,
     failWrites: null as string | null,
+    binary: false,
+    readGate: null as Promise<void> | null,
     saves: [] as string[][],
     writes,
     projects,
@@ -39,7 +41,11 @@ function fake(projectId: string, disk: { text: string }) {
     release: () => release?.(),
     onFilesChanged: (fn: any) => ((listener = fn), () => (listener = null)),
     action: async (name: string, p: any) => {
-      if (name === "file.read") return { path: p.path, text: p.path === "src/other.py" ? "other" : disk.text };
+      if (name === "file.read") {
+        if (b.readGate) await b.readGate;
+        if (b.binary) return { path: p.path, binary: true, size: 3 };
+        return { path: p.path, text: p.path === "src/other.py" ? "other" : disk.text };
+      }
       if (name === "board.save") return void b.saves.push(p.paths);
       if (name === "file.write") {
         writes.push(p.text);
@@ -190,5 +196,32 @@ it("typing just before closing is written, and is no draft when the tab comes ba
   await act(async () => sleep(600));
   expect(editorText(again)).toBe("changed by Claude");
   expect(b.writes).toEqual(["typed"]);
+});
+
+it("the editor opens only once the disk is read (code review #65)", async () => {
+  const disk = { text: "external edits" };
+  const b = fake("files-j", disk);
+  setOpen("files-j", { path: "src/code.py", file: { text: "old" }, text: "old", saved: "old" });
+  let open: () => void = () => {};
+  b.readGate = new Promise<void>((r) => (open = r));
+  const host = render(b);
+  await act(async () => sleep(10));
+  expect(editorText(host)).toBeNull(); // nothing to type into yet
+  expect(host.textContent).toContain("Loading");
+  await act(async () => open());
+  await act(async () => sleep(10));
+  expect(editorText(host)).toBe("external edits");
+  expect(b.writes).toEqual([]);
+});
+
+it("a file that became binary on disk opens as binary (code review #65)", async () => {
+  const disk = { text: "x" };
+  const b = fake("files-k", disk);
+  setOpen("files-k", { path: "src/code.py", file: { text: "old" }, text: "old", saved: "old" });
+  b.binary = true;
+  const host = render(b);
+  await act(async () => sleep(10));
+  expect(editorText(host)).toBeNull();
+  expect(host.textContent).toContain("Binary file");
 });
 

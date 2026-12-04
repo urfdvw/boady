@@ -58,37 +58,43 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   };
 
   // The file open before the tab was closed: while closed the tab heard of no change, so the
-  // disk is read again (code review #59). Without a draft the disk version is shown. A draft
-  // (a write that failed at closing) is written only over the version it was typed on; if
-  // the file changed meanwhile, the draft stays in the editor unwritten, with a note: typing
-  // writes it, opening the file again shows the disk version.
+  // disk is read again before the editor opens (code review #59, #65: the old text was
+  // editable meanwhile). Without a draft the disk version is shown. A draft (a write that
+  // failed at closing) is written only over the version it was typed on; if the file
+  // changed meanwhile it stays in the editor unwritten, with a note: typing writes it,
+  // opening the file again shows the disk version.
+  const [restoring, setRestoring] = useState(!!restored && restored.file.text !== undefined);
   useEffect(() => {
     if (!restored || restored.file.text === undefined) return;
     const p = restored.path;
     const draft = restored.text !== restored.saved ? restored.text : null;
-    const s = makeSaver(p, restored.saved);
     const seq = ++live.current.seq;
     backend
       .action("file.read", { path: p })
-      .then((f: { text?: string }) => {
-        const now = live.current;
-        if (saver.current !== s || now.seq !== seq || now.path !== p || f.text === undefined || now.text !== restored.text) return;
+      .then((f: { text?: string; binary?: boolean; size?: number }) => {
+        if (live.current.seq !== seq || live.current.path !== p) return; // another file was opened
+        setRestoring(false);
+        setFile(f);
+        if (f.text === undefined) {
+          saver.current = null;
+          setText("");
+          live.current.text = "";
+          if (draft !== null) setNote({ ok: false, text: t("files.draftDropped", { path: p }) });
+          return;
+        }
         const disk = f.text;
-        if (draft === null || disk === draft) {
-          if (s.onDisk(disk) === "replace" && disk !== now.text) {
-            setText(disk);
-            live.current.text = disk;
-          }
+        const kept = draft !== null && disk !== draft;
+        const s = makeSaver(p, kept && disk === restored.saved ? restored.saved : disk);
+        if (!kept) {
+          setText(disk);
+          live.current.text = disk;
         } else if (disk === restored.saved) {
           s.edit(draft);
         } else {
-          s.onDisk(disk);
           setNote({ ok: false, text: t("files.draftConflict", { path: p }) });
         }
       })
-      .catch(() => {
-        /* gone: the tree update closes it */
-      });
+      .catch((e: any) => setNote({ ok: false, text: translateError(lang, e.message) }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // the project the open file was stored for (the store is per project)
@@ -109,6 +115,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
 
   // keep the open file and the draft outside the component (survives tab switches)
   useEffect(() => {
+    if (restoring) return; // the stored copy (and its draft) stays as it is until the disk is read
     storedFor.current = projectId;
     setOpen(projectId, path && file ? { path, file, text, saved: saver.current?.written ?? text } : null);
   });
@@ -117,6 +124,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     const ticket: ReadTicket = { seq: ++live.current.seq, path: p, text: live.current.text, opening };
     const f = await backend.action("file.read", { path: p });
     if (!readApplies(ticket, live.current)) return;
+    setRestoring(false);
     setPath(p);
     setFile(f);
     setText(f.text ?? "");
@@ -381,6 +389,8 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
               <div className="label">{t("files.diffHelp")}</div>
               <DiffView diff={diff || t("files.noDiff")} />
             </div>
+          ) : restoring ? (
+            <div className="empty">{t("common.loading")}</div>
           ) : file?.binary ? (
             <div className="empty">{t("files.binary", { size: file.size ?? 0 })}</div>
           ) : (
