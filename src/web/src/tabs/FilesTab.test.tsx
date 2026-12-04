@@ -475,3 +475,78 @@ it("edits of a file that is no longer text are kept to copy until discarded (cod
   expect(editorText(again)).toBe("other");
 });
 
+
+it("every request names the tab's project, also one that waited while another project was opened (code review #74)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-x", disk);
+  (b.state.board as any).status = [{ path: "code.py", status: "modified" }];
+  setOpen("files-x", { path: "src/code.py", file: { text: "v1" }, text: "draft", saved: "v1" });
+  // the real client names the project open when a request is sent, unless it names one
+  const sent: [string, string][] = [];
+  const action = b.action;
+  b.action = async (name: string, p: any) => {
+    sent.push([name, p.project ?? b.state.project.id]);
+    return action(name, p);
+  };
+  let open: () => void = () => {};
+  b.readGate = new Promise<void>((r) => (open = r));
+  const host = render(b);
+  await act(async () => sleep(10));
+  const all = host.querySelector(`label[title="${translate("en", "files.selectAll")}"] input`) as HTMLInputElement;
+  await act(async () => all.click());
+  const bar = (key: string) => [...host.querySelectorAll(".files-bar button")].find((x) => x.textContent?.includes(translate("en", key))) as HTMLElement;
+  const titled = (key: string) => host.querySelector(`button[title="${translate("en", key)}"]`) as HTMLElement;
+  await act(async () => {
+    bar("files.save").click(); // both wait for the draft being restored
+    titled("files.refresh").click();
+    await sleep(10);
+  });
+  b.state.project = { id: "files-y" }; // another project is opened meanwhile
+  b.readGate = null;
+  await act(async () => {
+    open();
+    await sleep(50);
+  });
+  const { confirm, prompt } = window;
+  window.confirm = () => true;
+  try {
+    await act(async () => bar("files.dontSave").click());
+    await act(async () => titled("files.diff").click());
+    await act(async () => b.changed(["src/code.py"]));
+    window.prompt = () => "src/new.py";
+    await act(async () => titled("files.newFile").click());
+    await click(host, "code.py");
+    window.prompt = () => "src/renamed.py";
+    await act(async () => titled("files.rename").click());
+    await click(host, "other.py");
+    await act(async () => titled("files.delete").click());
+    await act(async () => sleep(10));
+  } finally {
+    Object.assign(window, { confirm, prompt });
+  }
+  const names = new Set(sent.map(([n]) => n));
+  for (const n of ["file.read", "file.write", "board.save", "board.refresh", "board.discard", "board.diff", "file.create", "file.rename", "file.delete"]) expect(names).toContain(n);
+  expect(sent.filter(([, project]) => project !== "files-x")).toEqual([]);
+});
+
+it("retrying a failed restore names the tab's project too (code review #74)", async () => {
+  const b = fake("files-z", { text: "v1" });
+  setOpen("files-z", { path: "src/code.py", file: { text: "v1" }, text: "draft", saved: "v1" });
+  const sent: [string, string][] = [];
+  const action = b.action;
+  let fail = true;
+  b.action = async (name: string, p: any) => {
+    sent.push([name, p.project ?? b.state.project.id]);
+    if (name === "file.read" && fail) throw new Error("project_changed: x");
+    return action(name, p);
+  };
+  const host = render(b);
+  await act(async () => sleep(10));
+  b.state.project = { id: "files-y" };
+  fail = false;
+  await click(host, "code.py"); // retries the restore
+  expect(sent.filter(([n]) => n === "file.read")).toEqual([
+    ["file.read", "files-z"],
+    ["file.read", "files-z"],
+  ]);
+});

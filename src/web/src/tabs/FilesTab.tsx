@@ -18,7 +18,9 @@ const MARK_CLASS: Record<Mark, string> = { A: "mark-a", D: "mark-d", M: "mark-m"
 export function FilesTab({ backend, landscape }: { backend: Backend; landscape: boolean }) {
   const { t, lang } = useI18n();
   const st = backend.state;
-  const projectId = st?.project?.id;
+  // the project this tab was opened for (App mounts a new tab for another project); requests
+  // that waited (#74) or were flushed late (#25) still name it
+  const projectId = useRef(st?.project?.id).current;
   const board = st?.board;
   const unsaved = board?.status ?? [];
   const rows = useMemo(() => mergeTree(st?.tree ?? [], unsaved), [st?.tree, unsaved]);
@@ -43,12 +45,16 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   const rel = path ? srcRel(path) : null;
   const entry = rel !== null ? unsaved.find((e) => e.path === rel) : undefined;
 
+  /** Every request names the project this tab was opened for, not the one open when it is
+   *  sent: a write flushed after a switch (code review #25), or a Save or a read that waited
+   *  for a draft meanwhile (#74), is refused by the backend (project_changed) instead of
+   *  acting on the new project. */
+  const call = <T = any,>(action: string, params: object = {}) => backend.action<T>(action, { ...params, ...(projectId ? { project: projectId } : {}) });
+
   const makeSaver = (p: string, initial: string) => {
     saver.current?.dispose();
     const s = new AutoSaver(
-      // the project this tab was opened for: a write flushed after a switch is refused by
-      // the backend (project_changed) instead of landing in the new project (code review, #25)
-      (body) => backend.action("file.write", { path: p, text: body, ...(projectId ? { project: projectId } : {}) }),
+      (body) => call("file.write", { path: p, text: body }),
       initial,
       undefined,
       () => setTick((n) => n + 1),
@@ -99,8 +105,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     const p = restored.path;
     const draft = restored.text !== restored.saved ? restored.text : null;
     const seq = ++live.current.seq;
-    return backend
-      .action("file.read", { path: p })
+    return call("file.read", { path: p })
       .then((f: { text?: string; binary?: boolean; size?: number }) => {
         if (live.current.seq !== seq || live.current.path !== p) return; // another file was opened
         setRestoring(false);
@@ -156,7 +161,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
 
   const read = async (p: string, opening: boolean) => {
     const ticket: ReadTicket = { seq: ++live.current.seq, path: p, text: live.current.text, opening };
-    const f = await backend.action("file.read", { path: p });
+    const f = await call("file.read", { path: p });
     if (!readApplies(ticket, live.current)) return;
     setRestoring(false);
     setConflict(false); // the disk version was chosen
@@ -208,7 +213,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
         // a draft kept over a changed file is not replaced until the user chooses (#64)
         if (project !== projectId || !p || !paths.includes(p) || !saver.current || conflict.current) return;
         try {
-          const f = await backend.action("file.read", { path: p });
+          const f = await call("file.read", { path: p });
           if (live.current.path !== p || f.text === undefined || !saver.current) return;
           if (saver.current.onDisk(f.text) === "replace") {
             setText(f.text);
@@ -236,8 +241,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   useEffect(() => {
     if (!showDiff || rel === null) return setDiff("");
     let current = true;
-    backend
-      .action("board.diff", { path: rel })
+    call("board.diff", { path: rel })
       .then((r) => current && setDiff(r.diff || ""))
       .catch((e) => current && setDiff(String(e.message)));
     return () => {
@@ -281,12 +285,12 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   };
   const saveFiles = async (paths: string[]) =>
     !(await touchesHeld(paths)) &&
-    run("save", () => backend.action("board.save", { paths }), (r) => t("files.savedSummary", { written: r.written?.length ?? 0, deleted: r.deleted?.length ?? 0 }));
+    run("save", () => call("board.save", { paths }), (r) => t("files.savedSummary", { written: r.written?.length ?? 0, deleted: r.deleted?.length ?? 0 }));
   const discardFiles = async (paths: string[]) =>
     !(await touchesHeld(paths)) &&
     window.confirm(t("files.confirmDiscard", { n: paths.length })) &&
-    run("discard", () => backend.action("board.discard", { paths }), () => t("files.discarded", { n: paths.length }));
-  const refresh = () => run("refresh", () => backend.action("board.refresh"), (r) => t("files.refreshed", { files: r.files ?? 0, unsaved: r.unsaved ?? 0 }));
+    run("discard", () => call("board.discard", { paths }), () => t("files.discarded", { n: paths.length }));
+  const refresh = () => run("refresh", () => call("board.refresh"), (r) => t("files.refreshed", { files: r.files ?? 0, unsaved: r.unsaved ?? 0 }));
 
   const baseDir = () => {
     if (!path) return SRC;
@@ -299,7 +303,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     if (!name?.trim() || name.endsWith("/")) return;
     const p = name.trim();
     run("create", async () => {
-      await backend.action("file.create", { path: p, dir });
+      await call("file.create", { path: p, dir });
       if (!dir) await open(p, false);
     });
   };
@@ -308,13 +312,13 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     run("delete", async () => {
       saver.current?.dispose();
       saver.current = null;
-      await backend.action("file.delete", { path: p });
+      await call("file.delete", { path: p });
     });
   const rename = (p: string) => {
     const to = window.prompt(t("files.renamePrompt"), p);
     if (!to?.trim() || to.trim() === p) return;
     run("rename", async () => {
-      await backend.action("file.rename", { from: p, to: to.trim() });
+      await call("file.rename", { from: p, to: to.trim() });
       if (p === path) await open(to.trim(), false);
     });
   };
