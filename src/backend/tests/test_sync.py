@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import base64
 
@@ -228,4 +230,27 @@ def test_entries_reports_a_folder_it_cannot_read(tmp_path, monkeypatch):
     monkeypatch.setattr(sync.os, "scandir", scandir)
     with pytest.raises(ValueError, match="cannot read 'data'.*Permission denied"):
         sync._entries(src, "data")
+
+
+def test_scan_skips_folders_never_synced_but_not_others(tmp_path, monkeypatch):
+    """Code review #78: an unreadable .Trashes/ (never synced) stopped every save; an
+    unreadable folder that is synced still stops the scan (#70)."""
+    src = tmp_path / "src"
+    (src / ".Trashes").mkdir(parents=True)
+    (src / "lib").mkdir()
+    (src / "code.py").write_text("x")
+    real = sync.os.scandir
+    deny = {".Trashes"}
+
+    def scandir(path="."):
+        if Path(path).name in deny:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(sync.os, "scandir", scandir)
+    assert list(sync.src_files(src)) == ["code.py"]
+    assert sync.excluded_dir(".Trashes") and sync.excluded_dir("lib/.GIT") and sync.excluded_dir("._x") and not sync.excluded_dir("lib")
+    deny.add("lib")
+    with pytest.raises(ValueError, match="src_unreadable: cannot read 'lib'"):
+        sync.src_files(src)
 

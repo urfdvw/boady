@@ -44,6 +44,12 @@ def excluded(rel: str) -> bool:
     return any(part in EXCLUDE_NAMES or part.startswith(EXCLUDE_PREFIXES) or fold_name(part) in EXCLUDE_FOLDED for part in parts)
 
 
+def excluded_dir(rel: str) -> bool:
+    """Everything under the folder ``rel`` is excluded (a part of its path is never synced)."""
+    parts = rel.strip("/").split("/")
+    return any(part in EXCLUDE_NAMES or part.startswith(EXCLUDE_PREFIXES) or fold_name(part) in EXCLUDE_FOLDED for part in parts)
+
+
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -83,7 +89,9 @@ def src_files(src: Path) -> dict[str, Path]:
 
     for dirpath, dirnames, filenames in os.walk(src, followlinks=False, onerror=unreadable):
         d = Path(dirpath)
-        dirnames[:] = sorted(n for n in dirnames if not (d / n).is_symlink())
+        # folders never synced are not entered: one that cannot be read (.Trashes) must not
+        # stop the scan of the files that are (code review #78)
+        dirnames[:] = sorted(n for n in dirnames if not (d / n).is_symlink() and not excluded_dir((d / n).relative_to(src).as_posix()))
         for n in sorted(filenames):
             p = d / n
             if p.is_symlink() or not p.is_file():
