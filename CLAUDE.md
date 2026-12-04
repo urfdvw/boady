@@ -7,6 +7,7 @@
 - Record every technical or design decision made during plan review or in prompts in `Specs/additional_specs.md`; merge important ones back into `specs.md` periodically.
 - Items marked "需主人" in the spec's pending list must be asked; others: choose, then record the choice and reason.
 - Check unfamiliar library APIs and version behaviour in official docs or source before using them.
+- Every fix comes with a test, in the same commit, that fails without the fix — for each path the fix changes, not only the reported scenario (Master, 2026-12-04). Hardware-only behaviour goes on the manual checklist instead.
 
 ## Tech debt — check at the start of every session
 
