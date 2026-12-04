@@ -374,3 +374,13 @@ it("a draft in conflict, or one whose restore failed, keeps its file open (code 
   expect(c.writes).toEqual(["draft"]);
 });
 
+it("going back keeps a draft in conflict open too (code review #71)", async () => {
+  const b = fake("files-t", { text: "changed by Claude" });
+  setOpen("files-t", { path: "src/code.py", file: { text: "v1" }, text: "draft", saved: "v1" });
+  const host = render(b, false);
+  await act(async () => sleep(10));
+  await act(async () => (host.querySelector(`button[title="${translate("en", "common.back")}"]`) as HTMLElement).click());
+  expect(editorText(host)).toBe("draft");
+  expect(host.textContent).toContain("Choose what to keep for src/code.py first");
+});
+
