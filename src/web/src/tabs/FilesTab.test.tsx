@@ -606,3 +606,33 @@ it("a binary file that becomes text while open opens as text; a board-only ghost
   await act(async () => b.changed(["src/gone.py"]));
   expect(reads).toEqual([]);
 });
+
+const button = (host: HTMLElement, key: string) => [...host.querySelectorAll("button")].find((x) => x.textContent === translate("en", key)) as HTMLElement | undefined;
+
+it("a draft in conflict offers both choices in the editor, also in portrait (code review #76)", async () => {
+  for (const landscape of [false, true]) {
+    const disk = { text: "changed by Claude" };
+    const b = fake(`files-ac-${landscape}`, disk);
+    setOpen(`files-ac-${landscape}`, { path: "src/code.py", file: { text: "v1" }, text: "draft", saved: "v1" });
+    const host = render(b, landscape);
+    await act(async () => sleep(10));
+    expect(editorText(host)).toBe("draft");
+    await act(async () => button(host, "files.useDisk")!.click());
+    expect(editorText(host)).toBe("changed by Claude");
+    expect(button(host, "files.useDisk")).toBeUndefined();
+    expect(b.writes).toEqual([]);
+  }
+  const disk = { text: "changed by Claude" };
+  const b = fake("files-ad", disk);
+  setOpen("files-ad", { path: "src/code.py", file: { text: "v1" }, text: "draft", saved: "v1" });
+  const host = render(b, false);
+  await act(async () => sleep(10));
+  await act(async () => button(host, "files.keepMine")!.click());
+  expect(button(host, "files.keepMine")).toBeUndefined();
+  await act(async () => sleep(600));
+  expect(disk.text).toBe("draft");
+  expect(editorText(host)).toBe("draft");
+  // chosen: going back is no longer refused
+  await act(async () => (host.querySelector(`button[title="${translate("en", "common.back")}"]`) as HTMLElement).click());
+  expect(editorText(host)).toBeNull();
+});

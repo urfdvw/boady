@@ -361,6 +361,13 @@ label.check input {
   color: var(--del-text);
 }
 
+.notice .choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 .notice.ok {
   background: var(--add);
   color: var(--add-text);

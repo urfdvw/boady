@@ -127,8 +127,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
         } else if (disk === restored.saved) {
           s.edit(draft);
         } else {
-          setConflict(true);
-          setNote({ ok: false, text: t("files.draftConflict", { path: p }) });
+          setConflict(true); // shown with its two choices above the editor (#76)
         }
       })
       .catch((e: any) => setNote({ ok: false, text: translateError(lang, e.message) }));
@@ -473,6 +472,26 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
             )}
           </div>
           {saver.current?.error && <div className="notice error">{translateError(lang, saver.current.error)}</div>}
+          {conflicted && (
+            // the choice is made here, in both layouts: in portrait the tree is not shown (code review #76)
+            <div className="notice error">
+              {t("files.draftConflict", { path })}
+              <div className="choice">
+                <button
+                  className="btn"
+                  onClick={() => {
+                    setConflict(false);
+                    saver.current?.edit(live.current.text);
+                  }}
+                >
+                  {t("files.keepMine")}
+                </button>
+                <button className="btn" onClick={() => open(path, false)}>
+                  {t("files.useDisk")}
+                </button>
+              </div>
+            </div>
+          )}
           {showDiff ? (
             <div className="diff-box">
               <div className="label">{t("files.diffHelp")}</div>
