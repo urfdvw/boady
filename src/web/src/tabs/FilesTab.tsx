@@ -75,7 +75,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     restoringRef.current = v;
     setRestoringState(v);
   };
-  const [, setConflicted] = useState(false); // re-renders when it changes
+  const [conflicted, setConflicted] = useState(false);
   const conflict = useRef(false);
   const setConflict = (v: boolean) => {
     conflict.current = v;
@@ -256,6 +256,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     setBusy(label);
     setNote(null);
     try {
+      await restoreP.current; // a draft being restored is written (or kept) first (#72)
       await saver.current?.settle(); // the board gets what is on disk: the typed text first (#60)
       const r = await fn();
       if (done) setNote({ ok: true, text: done(r) });
@@ -265,9 +266,19 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
       setBusy(null);
     }
   };
-  const saveFiles = (paths: string[]) =>
+  /** Saving or discarding the open file while its draft is not settled would act on the
+   *  disk version the user has not chosen (code review #72). */
+  const touchesHeld = async (paths: string[]): Promise<boolean> => {
+    await restoreP.current;
+    const why = rel !== null && paths.includes(rel) ? hold() : null;
+    if (why) setNote({ ok: false, text: why });
+    return !!why;
+  };
+  const saveFiles = async (paths: string[]) =>
+    !(await touchesHeld(paths)) &&
     run("save", () => backend.action("board.save", { paths }), (r) => t("files.savedSummary", { written: r.written?.length ?? 0, deleted: r.deleted?.length ?? 0 }));
-  const discardFiles = (paths: string[]) =>
+  const discardFiles = async (paths: string[]) =>
+    !(await touchesHeld(paths)) &&
     window.confirm(t("files.confirmDiscard", { n: paths.length })) &&
     run("discard", () => backend.action("board.discard", { paths }), () => t("files.discarded", { n: paths.length }));
   const refresh = () => run("refresh", () => backend.action("board.refresh"), (r) => t("files.refreshed", { files: r.files ?? 0, unsaved: r.unsaved ?? 0 }));
@@ -406,10 +417,10 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
             )}
             {entry && (
               <>
-                <button className="btn" disabled={!!busy} onClick={() => saveFiles([entry.path])}>
+                <button className="btn" disabled={!!busy || conflicted || restoring} onClick={() => saveFiles([entry.path])}>
                   <Upload size={14} /> {t("files.save")}
                 </button>
-                <button className="btn" disabled={!!busy} onClick={() => discardFiles([entry.path])}>
+                <button className="btn" disabled={!!busy || conflicted || restoring} onClick={() => discardFiles([entry.path])}>
                   <Undo2 size={14} /> {t("files.dontSave")}
                 </button>
               </>

@@ -384,3 +384,59 @@ it("going back keeps a draft in conflict open too (code review #71)", async () =
   expect(host.textContent).toContain("Choose what to keep for src/code.py first");
 });
 
+function recordDisk(b: ReturnType<typeof fake>, disk: { text: string }) {
+  const seen: [string, string][] = [];
+  const action = b.action;
+  b.action = async (name: string, p: any) => {
+    if (name.startsWith("board.")) seen.push([name, disk.text]);
+    return action(name, p);
+  };
+  return seen;
+}
+
+it("Save during the restore waits for it: the board gets the draft, not the old disk (code review #72)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-u", disk);
+  (b.state.board as any).status = [{ path: "code.py", status: "modified" }];
+  setOpen("files-u", { path: "src/code.py", file: { text: "v1" }, text: "draft", saved: "v1" });
+  const seen = recordDisk(b, disk);
+  let open: () => void = () => {};
+  b.readGate = new Promise<void>((r) => (open = r));
+  const host = render(b);
+  await act(async () => sleep(10));
+  const all = host.querySelector(`label[title="${translate("en", "files.selectAll")}"] input`) as HTMLInputElement;
+  await act(async () => all.click());
+  await act(async () => {
+    ([...host.querySelectorAll(".files-bar button")].find((x) => x.textContent?.includes(translate("en", "files.save"))) as HTMLElement).click();
+    (host.querySelector(`button[title="${translate("en", "files.refresh")}"]`) as HTMLElement).click();
+    await sleep(10);
+  });
+  expect(seen).toEqual([]); // nothing reaches the board while the draft is restored
+  b.readGate = null;
+  await act(async () => {
+    open();
+    await sleep(50);
+  });
+  expect(seen.map(([n, d]) => [n, d])).toEqual(expect.arrayContaining([["board.save", "draft"], ["board.refresh", "draft"]]));
+});
+
+it("a draft in conflict is neither saved nor discarded until the user chooses (code review #72)", async () => {
+  const disk = { text: "changed by Claude" };
+  const b = fake("files-v", disk);
+  (b.state.board as any).status = [{ path: "code.py", status: "modified" }];
+  setOpen("files-v", { path: "src/code.py", file: { text: "v1" }, text: "draft", saved: "v1" });
+  const seen = recordDisk(b, disk);
+  const host = render(b);
+  await act(async () => sleep(10));
+  const fileButtons = [...host.querySelectorAll(".editor-head button")].filter((x) => /Save|save/.test(x.textContent ?? "")) as HTMLButtonElement[];
+  expect(fileButtons.length).toBeGreaterThan(0);
+  expect(fileButtons.every((x) => x.disabled)).toBe(true);
+  const all = host.querySelector(`label[title="${translate("en", "files.selectAll")}"] input`) as HTMLInputElement;
+  await act(async () => all.click());
+  await act(async () => ([...host.querySelectorAll(".files-bar button")].find((x) => x.textContent?.includes(translate("en", "files.save"))) as HTMLElement).click());
+  await act(async () => ([...host.querySelectorAll(".files-bar button")].find((x) => x.textContent?.includes(translate("en", "files.dontSave"))) as HTMLElement).click());
+  await act(async () => sleep(10));
+  expect(seen).toEqual([]);
+  expect(host.textContent).toContain("Choose what to keep for src/code.py first");
+});
+
