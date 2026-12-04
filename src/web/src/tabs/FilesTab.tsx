@@ -61,9 +61,11 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   // disk is read again before the editor opens (code review #59, #65: the old text was
   // editable meanwhile). Without a draft the disk version is shown. A draft (a write that
   // failed at closing) is written only over the version it was typed on; if the file
-  // changed meanwhile it stays in the editor unwritten, with a note: typing writes it,
+  // changed meanwhile it stays in the editor unwritten, with a note, and stays a draft over
+  // its own base across tab switches (#64) until the user chooses: typing writes it,
   // opening the file again shows the disk version.
   const [restoring, setRestoring] = useState(!!restored && restored.file.text !== undefined);
+  const conflict = useRef(false);
   useEffect(() => {
     if (!restored || restored.file.text === undefined) return;
     const p = restored.path;
@@ -84,13 +86,14 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
         }
         const disk = f.text;
         const kept = draft !== null && disk !== draft;
-        const s = makeSaver(p, kept && disk === restored.saved ? restored.saved : disk);
+        const s = makeSaver(p, kept ? restored.saved : disk);
         if (!kept) {
           setText(disk);
           live.current.text = disk;
         } else if (disk === restored.saved) {
           s.edit(draft);
         } else {
+          conflict.current = true;
           setNote({ ok: false, text: t("files.draftConflict", { path: p }) });
         }
       })
@@ -125,6 +128,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     const f = await backend.action("file.read", { path: p });
     if (!readApplies(ticket, live.current)) return;
     setRestoring(false);
+    conflict.current = false; // the disk version was chosen
     setPath(p);
     setFile(f);
     setText(f.text ?? "");
@@ -163,7 +167,8 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     () =>
       backend.onFilesChanged(async (paths, project) => {
         const p = live.current.path;
-        if (project !== projectId || !p || !paths.includes(p) || !saver.current) return;
+        // a draft kept over a changed file is not replaced until the user chooses (#64)
+        if (project !== projectId || !p || !paths.includes(p) || !saver.current || conflict.current) return;
         try {
           const f = await backend.action("file.read", { path: p });
           if (live.current.path !== p || f.text === undefined || !saver.current) return;
@@ -398,6 +403,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
               path={path}
               value={text}
               onChange={(v) => {
+                conflict.current = false; // typing chose the draft
                 live.current.text = v;
                 setText(v);
                 saver.current?.edit(v);

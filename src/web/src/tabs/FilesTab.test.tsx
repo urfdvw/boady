@@ -198,6 +198,26 @@ it("typing just before closing is written, and is no draft when the tab comes ba
   expect(b.writes).toEqual(["typed"]);
 });
 
+it("a draft over a changed file stays unwritten across tab switches until the user chooses (code review #64)", async () => {
+  const disk = { text: "changed by Claude" };
+  const b = fake("files-i", disk);
+  setOpen("files-i", { path: "src/code.py", file: { text: "v1" }, text: "typed on v1", saved: "v1" });
+  render(b);
+  await act(async () => sleep(600));
+  roots.splice(0).forEach((f) => f()); // to Chat and back, without typing
+  await act(async () => sleep(10));
+  const again = render(b);
+  await act(async () => sleep(600));
+  expect(b.writes).toEqual([]);
+  expect(disk.text).toBe("changed by Claude");
+  expect(editorText(again)).toBe("typed on v1");
+  expect(again.textContent).toContain("changed on disk while the Files tab was closed");
+  // another change on disk does not replace the draft either
+  disk.text = "changed again";
+  await act(async () => b.changed(["src/code.py"]));
+  expect(editorText(again)).toBe("typed on v1");
+});
+
 it("the editor opens only once the disk is read (code review #65)", async () => {
   const disk = { text: "external edits" };
   const b = fake("files-j", disk);
