@@ -194,3 +194,38 @@ def test_partial_pull_renames_by_case_within_one_batch(tmp_path):
         sync.apply_paths(src, {"lib/a.py": b64(b"b")}, ["Lib/a.py", "lib/a.py"])
     assert (src / "Main.py").read_text() == "keep" and (src / "Lib" / "a.py").exists()
 
+
+def test_partial_pull_stops_at_a_folder_it_cannot_read(tmp_path):
+    """Code review #67: os.walk skipped the unreadable data/, so it looked empty."""
+    import os
+
+    if os.geteuid() == 0:
+        pytest.skip("root reads every folder")
+    src = tmp_path / "src"
+    (src / "data").mkdir(parents=True)
+    (src / "data" / "x.txt").write_text("x")
+    (src / "old.py").write_text("o")
+    (src / "data").chmod(0)
+    try:
+        with pytest.raises(ValueError, match="cannot read 'data'"):
+            sync.apply_paths(src, {"data": b64(b"file")}, ["data", "old.py"])
+        assert (src / "old.py").exists()
+    finally:
+        (src / "data").chmod(0o755)
+
+
+def test_entries_reports_a_folder_it_cannot_read(tmp_path, monkeypatch):
+    """The same, for any user: the walk's read error is raised."""
+    src = tmp_path / "src"
+    (src / "data").mkdir(parents=True)
+    real = sync.os.scandir
+
+    def scandir(path="."):
+        if str(path).endswith("data"):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(sync.os, "scandir", scandir)
+    with pytest.raises(ValueError, match="cannot read 'data'.*Permission denied"):
+        sync._entries(src, "data")
+

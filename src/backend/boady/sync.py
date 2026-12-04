@@ -247,7 +247,11 @@ def _entries(src: Path, rel: str) -> list[str]:
     if top.is_symlink() or not top.is_dir():
         return [rel] if os.path.lexists(top) else []
     out = []
-    for dirpath, dirnames, filenames in os.walk(top, followlinks=False):
+
+    def unreadable(e: OSError) -> None:  # never taken for an empty folder (code review #67)
+        raise ValueError(f"cannot read {Path(e.filename or top).relative_to(src).as_posix()!r} in the project's src/: {e.strerror}")
+
+    for dirpath, dirnames, filenames in os.walk(top, followlinks=False, onerror=unreadable):
         d = Path(dirpath)
         names = filenames + [n for n in dirnames if (d / n).is_symlink()]
         out.extend((d / n).relative_to(src).as_posix() for n in names)
