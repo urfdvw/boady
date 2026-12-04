@@ -4,6 +4,7 @@
  * open file, the echo of the tab's own write is ignored, and typing not yet written
  * is kept (the editor's write lands last).
  */
+import { EditorView } from "codemirror";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
@@ -64,14 +65,14 @@ function fake(projectId: string, disk: { text: string }) {
 const roots: (() => void)[] = [];
 afterEach(() => roots.splice(0).forEach((f) => f()));
 
-function render(b: unknown) {
+function render(b: unknown, landscape = true) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
   act(() =>
     root.render(
       <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
-        <FilesTab backend={b as Backend} landscape />
+        <FilesTab backend={b as Backend} landscape={landscape} />
       </I18nContext.Provider>,
     ),
   );
@@ -243,5 +244,78 @@ it("a file that became binary on disk opens as binary (code review #65)", async 
   await act(async () => sleep(10));
   expect(editorText(host)).toBeNull();
   expect(host.textContent).toContain("Binary file");
+});
+
+it("going back to the tree waits for the write too (code review #60)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-l", disk);
+  setOpen("files-l", { path: "src/code.py", file: { text: "v1" }, text: "typed", saved: "v1" });
+  b.failWrites = "disk full";
+  const host = render(b, false); // portrait: the editor replaces the tree, with a back button
+  await act(async () => sleep(600));
+  await act(async () => (host.querySelector(`button[title="${translate("en", "common.back")}"]`) as HTMLElement).click());
+  expect(editorText(host)).toBe("typed");
+  expect(host.textContent).toContain("disk full");
+  b.failWrites = null;
+  await act(async () => (host.querySelector(`button[title="${translate("en", "common.back")}"]`) as HTMLElement).click());
+  expect(disk.text).toBe("typed");
+  expect(editorText(host)).toBeNull();
+});
+
+it("typing in a draft kept over a changed file chooses the draft (code review #64)", async () => {
+  const disk = { text: "changed by Claude" };
+  const b = fake("files-m", disk);
+  setOpen("files-m", { path: "src/code.py", file: { text: "v1" }, text: "typed on v1", saved: "v1" });
+  const host = render(b);
+  await act(async () => sleep(600));
+  expect(b.writes).toEqual([]);
+  const ed = EditorView.findFromDOM(host.querySelector(".cm-editor") as HTMLElement)!;
+  await act(async () => ed.dispatch({ changes: { from: ed.state.doc.length, insert: "!" } }));
+  await act(async () => sleep(600));
+  expect(disk.text).toBe("typed on v1!");
+  // and from then on, a change on disk is handled as usual again
+  disk.text = "changed again";
+  await act(async () => b.changed(["src/code.py"]));
+  expect(editorText(host)).toBe("changed again");
+});
+
+it("a failed read on reopening keeps the editor closed and says why (code review #65)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-n", disk);
+  setOpen("files-n", { path: "src/code.py", file: { text: "old" }, text: "old", saved: "old" });
+  const action = b.action;
+  b.action = async (name: string, p: any) => {
+    if (name === "file.read") throw new Error("project_changed: another project is open");
+    return action(name, p);
+  };
+  const host = render(b);
+  await act(async () => sleep(10));
+  expect(editorText(host)).toBeNull();
+  expect(host.textContent).toContain("Loading");
+  expect(host.querySelector(".notice.error")).not.toBeNull();
+  b.action = action;
+  await click(host, "code.py"); // opening it again reads it
+  expect(editorText(host)).toBe("v1");
+});
+
+it("a board file behind a local folder of that name can be chosen on its own (code review #58)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-o", disk);
+  (b.state as any).tree = [
+    { path: "src", dir: true },
+    { path: "src/lib", dir: true },
+    { path: "src/lib/helper.py", dir: false },
+  ];
+  (b.state.board as any).status = [
+    { path: "lib", status: "board_only" },
+    { path: "lib/helper.py", status: "local_only" },
+  ];
+  const host = render(b);
+  const boxes = [...host.querySelectorAll('input[type="checkbox"]')] as HTMLInputElement[];
+  const box = boxes.find((x) => x.getAttribute("aria-label") === translate("en", "files.select", { path: "src/lib" }))!;
+  expect(box).toBeTruthy();
+  await act(async () => box.click());
+  await act(async () => ([...host.querySelectorAll("button")].find((x) => x.textContent?.includes("Save")) as HTMLElement).click());
+  expect(b.saves).toEqual([["lib"]]);
 });
 
