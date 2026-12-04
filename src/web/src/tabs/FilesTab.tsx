@@ -341,14 +341,24 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
       if (!dir) await open(p, false);
     });
   };
-  const remove = (p: string) =>
+  /** Renaming or deleting the open file (the editor's buttons) leaves it: refused while its
+   *  draft or kept edits are not settled, they would be dropped with it (code review #81). */
+  const leavesHeld = async (): Promise<boolean> => {
+    await restoreP.current;
+    const why = hold();
+    if (why) setNote({ ok: false, text: why });
+    return !!why;
+  };
+  const remove = async (p: string) =>
+    !(await leavesHeld()) &&
     window.confirm(t("files.confirmDelete", { path: p })) &&
     run("delete", async () => {
       saver.current?.dispose();
       saver.current = null;
       await call("file.delete", { path: p });
     });
-  const rename = (p: string) => {
+  const rename = async (p: string) => {
+    if (await leavesHeld()) return;
     const to = window.prompt(t("files.renamePrompt"), p);
     if (!to?.trim() || to.trim() === p) return;
     run("rename", async () => {

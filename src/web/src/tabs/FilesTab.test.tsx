@@ -717,3 +717,53 @@ it("reopening the tab reads a binary file again too: it may be text by now (code
   expect(reads).toEqual([]);
   expect(h2.textContent).not.toContain("Loading");
 });
+
+it("renaming or deleting the open file is refused while its draft or kept edits are not settled (code review #81)", async () => {
+  const sets: [string, Partial<Parameters<typeof setOpen>[1]> & object][] = [
+    ["conflict", { path: "src/code.py", file: { text: "v1" }, text: "draft", saved: "v1" }],
+    ["kept", { path: "src/code.py", file: { text: "v1" }, text: "changed by Claude", saved: "changed by Claude", kept: "my draft" }],
+  ];
+  for (const [what, stored] of sets) {
+    for (const key of ["files.rename", "files.delete"]) {
+      const id = `files-ai-${what}-${key}`;
+      const b = fake(id, { text: "changed by Claude" });
+      setOpen(id, stored as any);
+      const sent: string[] = [];
+      const action = b.action;
+      b.action = async (name: string, p: any) => {
+        sent.push(name);
+        return action(name, p);
+      };
+      const host = render(b);
+      await act(async () => sleep(10));
+      const { confirm, prompt } = window;
+      Object.assign(window, { confirm: () => true, prompt: () => "src/renamed.py" });
+      try {
+        await act(async () => (host.querySelector(`button[title="${translate("en", key)}"]`) as HTMLElement).click());
+        await act(async () => sleep(10));
+      } finally {
+        Object.assign(window, { confirm, prompt });
+      }
+      expect(sent.filter((n) => n === "file.rename" || n === "file.delete")).toEqual([]);
+      expect(host.textContent).toContain(what === "kept" ? "Copy or discard the kept edits of src/code.py first" : "Choose what to keep for src/code.py first");
+    }
+  }
+  // once settled, they work as before
+  const b = fake("files-aj", { text: "v1" });
+  const sent: string[] = [];
+  const action = b.action;
+  b.action = async (name: string, p: any) => {
+    sent.push(name);
+    return action(name, p);
+  };
+  const host = render(b);
+  await click(host, "code.py");
+  const confirm = window.confirm;
+  window.confirm = () => true;
+  try {
+    await act(async () => (host.querySelector(`button[title="${translate("en", "files.delete")}"]`) as HTMLElement).click());
+  } finally {
+    window.confirm = confirm;
+  }
+  expect(sent).toContain("file.delete");
+});
