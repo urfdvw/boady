@@ -42,11 +42,15 @@ export class AutoSaver {
     return this.pending !== null || this.inflight !== null;
   }
 
-  /** Write what is pending now (tab closed). A failure is kept in ``error`` and the text
-   *  stays pending; callers that go on only once the text is on disk use ``settle``. */
+  /** Write what is pending now (tab closed). One write at a time: a newer text waits for
+   *  the write on its way, so an older write can never land, or fail and be retried,
+   *  after a newer one (code review #66). A failure is kept in ``error`` and the text stays
+   *  pending unless newer text is waiting; callers that go on only once the text is on
+   *  disk use ``settle``. */
   async flush(): Promise<void> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    while (this.running) await this.running;
     if (this.pending === null) return;
     const text = this.pending;
     this.pending = null;
@@ -60,7 +64,7 @@ export class AutoSaver {
         this.error = String(e?.message || e);
         if (this.pending === null) this.pending = text; // retried with the next edit or flush
       } finally {
-        if (this.inflight === text) this.inflight = null;
+        this.inflight = null;
         this.onChange();
       }
     })();
@@ -73,8 +77,8 @@ export class AutoSaver {
    *  saving to the board go on only then, so a failed write never drops the text or sends
    *  the old file to the board (code review #60). */
   async settle(): Promise<void> {
-    while (this.running) await this.running; // an autosave on its way
     await this.flush();
+    while (this.running) await this.running;
     if (this.dirty) throw new Error(this.error || "write_pending");
   }
 

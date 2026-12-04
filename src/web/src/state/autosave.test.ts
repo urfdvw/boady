@@ -103,6 +103,34 @@ describe("seamless editing (D49)", () => {
     expect(calls).toBe(2); // settle tried the pending text once more
   });
 
+  it("one write at a time: an older write never lands or is retried after a newer one (code review #66)", async () => {
+    const writes: string[] = [];
+    const disk: string[] = [];
+    const held: { text: string; done: (ok: boolean) => void }[] = [];
+    const s = new AutoSaver(
+      (t) =>
+        new Promise<void>((res, rej) => {
+          writes.push(t);
+          held.push({ text: t, done: (ok) => (ok ? (disk.push(t), res()) : rej(new Error("disk full"))) });
+        }),
+      "v0",
+      400,
+    );
+    s.edit("old");
+    await vi.advanceTimersByTimeAsync(400);
+    s.edit("new");
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes).toEqual(["old"]); // "new" waits for "old"
+    held[0].done(false); // the older write fails: the newer text is written, not the older
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writes).toEqual(["old", "new"]);
+    held[1].done(true);
+    await s.settle();
+    expect(disk).toEqual(["new"]);
+    expect(s.written).toBe("new");
+    expect(writes).toEqual(["old", "new"]);
+  });
+
   it("a failed write stays pending and reports the error", async () => {
     const s = new AutoSaver(async () => Promise.reject(new Error("disk full")), "a", 400);
     s.edit("b");
