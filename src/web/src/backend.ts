@@ -68,6 +68,8 @@ export interface BoardState {
   complete: boolean;
   /** the mirror does not describe the connected board (yet) */
   stale: boolean;
+  /** the comparison failed (e.g. a folder of src/ cannot be read): the marks are unknown */
+  error?: string;
 }
 
 export interface BackendState {

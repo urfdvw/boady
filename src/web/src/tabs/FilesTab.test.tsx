@@ -319,3 +319,10 @@ it("a board file behind a local folder of that name can be chosen on its own (co
   expect(b.saves).toEqual([["lib"]]);
 });
 
+it("a comparison that failed is shown, not taken for no differences (code review #70)", async () => {
+  const b = fake("files-p", { text: "v1" });
+  (b.state.board as any).error = "src_unreadable: cannot read 'lib' in the project's src/: Permission denied";
+  const host = render(b);
+  expect(host.querySelector(".notice.error")?.textContent).toContain(translate("en", "err.src_unreadable"));
+});
+

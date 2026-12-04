@@ -35,7 +35,10 @@ def _check_lib(src: Path) -> None:
         return
     import os
 
-    for dirpath, dirnames, filenames in os.walk(lib, followlinks=False):
+    def unreadable(e: OSError) -> None:  # a folder not read could hide a link (code review #70)
+        raise LibraryError(f"src_unreadable: cannot read {e.filename}: {e.strerror}")
+
+    for dirpath, dirnames, filenames in os.walk(lib, followlinks=False, onerror=unreadable):
         for n in dirnames + filenames:
             if (Path(dirpath) / n).is_symlink():
                 rel = (Path(dirpath) / n).relative_to(src).as_posix()

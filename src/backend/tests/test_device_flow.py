@@ -520,3 +520,33 @@ def test_a_new_file_in_a_folder_of_another_spelling_is_refused():
     mcp_tools._check_spellings(["Lib/a.py", "Lib/b.py", "code.py"], [], {"Code.txt": "h"})
     # spellings the board already holds side by side (MicroPython) do not block other saves
     mcp_tools._check_spellings(["new.py"], [], {"Code.py": "h1", "code.py": "h2"})
+
+
+async def test_an_unreadable_local_folder_never_reads_as_deleted(env, board, monkeypatch):
+    """Code review #70: os.walk skipped an unreadable src/lib, so a save deleted the
+    board's lib/driver.py and reported success."""
+    from boady import sync
+
+    app, client = env
+    ws = await connect(client, app.token)
+    await project_on_real_board(ws, {"code.py": b"x", "lib/driver.py": b"d"})
+    src = app.project.path / "src"
+    (src / "lib").mkdir(exist_ok=True)
+    (src / "lib" / "driver.py").write_bytes(b"d")
+    real = sync.os.scandir
+
+    def scandir(path="."):
+        if str(path).endswith("/lib"):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(sync.os, "scandir", scandir)
+    ws.hw_log.clear()
+    r = await ws.action("board.save", {}, "s")
+    assert not r["ok"] and r["error"].startswith("src_unreadable") and "'lib'" in r["error"]
+    assert not any(q["op"] == "fs.apply" for q in ws.hw_log) and ws.board.get("lib/driver.py") == b"d"
+    r = await ws.action("board.discard", {"paths": ["code.py"]}, "d")
+    assert not r["ok"] and r["error"].startswith("src_unreadable")
+    st = await app.snapshot()
+    assert st["board"]["status"] == [] and st["board"]["error"].startswith("src_unreadable")
+

@@ -265,3 +265,22 @@ async def test_mip_never_installs_into_a_git_dir(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="never installed"):
         await mip_mirror.install(src, "https://example.org/g", None, None)
     assert not (src / "lib" / ".git").exists()
+
+
+def test_lib_check_stops_at_a_folder_it_cannot_read(tmp_path, monkeypatch):
+    """Code review #70: a folder under src/lib that cannot be read could hide a link."""
+    import os
+
+    src = tmp_path / "src"
+    (src / "lib" / "pkg").mkdir(parents=True)
+    real = os.scandir
+
+    def scandir(path="."):
+        if str(path).endswith("pkg"):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    with pytest.raises(libraries.LibraryError, match="src_unreadable"):
+        libraries._check_lib(src)
+

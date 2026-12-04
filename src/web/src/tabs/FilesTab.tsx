@@ -420,6 +420,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   return (
     <div className="tab-page files">
       {toolbar}
+      {board?.error && <div className="notice error">{translateError(lang, board.error)}</div>}
       {note && <div className={`notice ${note.ok ? "ok" : "error"}`}>{note.text}</div>}
       {landscape ? (
         <div className="files-split">

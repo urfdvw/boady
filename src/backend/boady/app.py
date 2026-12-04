@@ -169,6 +169,7 @@ class App:
                     }
             except Exception as e:
                 log.warning("mirror state failed: %s", e)
+                state["board"]["error"] = str(e)  # shown in the Files tab: the marks are unknown (#70)
             try:
                 state["tree"] = files.tree(p.path)
                 state["git"] = {

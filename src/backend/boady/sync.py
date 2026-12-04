@@ -73,7 +73,15 @@ def src_files(src: Path) -> dict[str, Path]:
     if not src.is_dir() or src.is_symlink():
         return out
     base = src.resolve()
-    for dirpath, dirnames, filenames in os.walk(src, followlinks=False):
+
+    def unreadable(e: OSError) -> None:
+        # never a partial list: a folder left out would read as files deleted locally, and
+        # a save would delete them on the board (code review #70)
+        where = Path(e.filename or src)
+        rel = where.relative_to(src).as_posix() if where != src and src in where.parents else "."
+        raise ValueError(f"src_unreadable: cannot read {rel!r} in the project's src/: {e.strerror}")
+
+    for dirpath, dirnames, filenames in os.walk(src, followlinks=False, onerror=unreadable):
         d = Path(dirpath)
         dirnames[:] = sorted(n for n in dirnames if not (d / n).is_symlink())
         for n in sorted(filenames):
