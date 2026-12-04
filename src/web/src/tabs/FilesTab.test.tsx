@@ -694,3 +694,26 @@ it("kept edits are shown and can be discarded when the file is text again (code 
   await click(host, "other.py");
   expect(editorText(host)).toBe("other");
 });
+
+it("reopening the tab reads a binary file again too: it may be text by now (code review #80)", async () => {
+  const b = fake("files-ag", { text: "text again" });
+  setOpen("files-ag", { path: "src/code.py", file: { binary: true, size: 3 }, text: "", saved: "", kept: "my draft" });
+  const host = render(b, false); // portrait: nothing to open it from again
+  await act(async () => sleep(10));
+  expect(editorText(host)).toBe("text again");
+  expect(host.querySelector(".kept-draft pre")?.textContent).toBe("my draft");
+  // a board-only ghost is not on the local disk: it is not read
+  const c = fake("files-ah", { text: "x" });
+  (c.state.board as any).status = [{ path: "gone.py", status: "board_only" }];
+  setOpen("files-ah", { path: "src/gone.py", file: { binary: true }, text: "", saved: "" });
+  const reads: string[] = [];
+  const action = c.action;
+  c.action = async (name: string, p: any) => {
+    if (name === "file.read") reads.push(p.path);
+    return action(name, p);
+  };
+  const h2 = render(c);
+  await act(async () => sleep(10));
+  expect(reads).toEqual([]);
+  expect(h2.textContent).not.toContain("Loading");
+});

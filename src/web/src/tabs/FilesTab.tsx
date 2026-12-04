@@ -76,7 +76,10 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   // drop the draft (code review #71). Opening the same file again retries a failed restore,
   // or (in a conflict) takes the disk version.
   const initial = useRef(restored).current;
-  const [restoring, setRestoringState] = useState(!!initial && initial.file.text !== undefined);
+  // a binary file is read again too: it may be text by now (#80); a board-only ghost is not
+  // on the local disk
+  const reread = useRef(!!initial && !fileRow(rows, initial.path)?.ghost).current;
+  const [restoring, setRestoringState] = useState(reread);
   const restoringRef = useRef(restoring);
   const setRestoring = (v: boolean) => {
     restoringRef.current = v;
@@ -138,7 +141,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
       });
   };
   useEffect(() => {
-    if (initial && initial.file.text !== undefined) restoreP.current = restore();
+    if (reread) restoreP.current = restore();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // the project the open file was stored for (the store is per project)
