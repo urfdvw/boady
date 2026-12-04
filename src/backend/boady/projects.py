@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 from pathlib import Path
@@ -97,7 +98,7 @@ async def create(projects_dir: Path, name: str, project_type: str) -> Path:
     if project_type not in PROJECT_TYPES:
         raise ProjectError("invalid_type")
     root = projects_dir / name
-    if root.exists():
+    if os.path.lexists(root):
         raise ProjectError("name_taken")
     root.mkdir(parents=True)
     try:
@@ -131,7 +132,7 @@ def name_from_url(url: str) -> str:
 
 def unique_name(projects_dir: Path, base: str, taken: set[str]) -> str:
     name, i = base, 2
-    while name in taken or (projects_dir / name).exists():
+    while name in taken or os.path.lexists(projects_dir / name):  # a dangling link is taken too (#69)
         name = f"{base}-{i}"
         i += 1
     return name
@@ -146,14 +147,15 @@ async def clone(projects_dir: Path, url: str, taken: set[str], board_runtime: st
     # the folder is claimed before the first await: a clone running at the same time
     # picks another one, and a failure removes only this clone's folder (code review #62)
     projects_dir.mkdir(parents=True, exist_ok=True)
+    claimed = set(taken)
     while True:
-        name = unique_name(projects_dir, name_from_url(url), taken)
+        name = unique_name(projects_dir, name_from_url(url), claimed)
         root = projects_dir / name
         try:
             root.mkdir()
             break
         except FileExistsError:
-            continue
+            claimed.add(name)  # never the same name twice: this loop does not yield (code review #69)
     try:
         await run(["git", "clone", "-q", "--", url, str(root)], check=True, timeout=900)
     except ProcError as e:

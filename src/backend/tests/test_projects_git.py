@@ -1,3 +1,4 @@
+import asyncio
 import json
 import subprocess
 
@@ -101,8 +102,6 @@ async def test_clone_only_accepts_boady_projects_of_the_boards_runtime(tmp_path)
 
 async def test_two_clones_at_once_take_two_folders(tmp_path):
     """Code review #62: both picked one folder; the failing clone removed it under the other."""
-    import asyncio
-
     src = await _make_source_repo(tmp_path, True)
     pdir = tmp_path / "projects"
     pdir.mkdir()
@@ -113,6 +112,18 @@ async def test_two_clones_at_once_take_two_folders(tmp_path):
     with pytest.raises(projects.ProjectError, match="clone_failed"):
         await projects.clone(pdir, str(tmp_path / "nope"), set(), "circuitpython")
     assert sorted(x.name for x in pdir.iterdir()) == ["source", "source-2"]
+
+
+async def test_a_dangling_link_takes_a_name(tmp_path):
+    """Code review #69: a dangling link named like the clone made the loop pick it forever."""
+    src = await _make_source_repo(tmp_path, True)
+    pdir = tmp_path / "projects"
+    pdir.mkdir()
+    (pdir / "source").symlink_to(tmp_path / "missing")
+    root, name, _ = await asyncio.wait_for(projects.clone(pdir, str(src), set(), "circuitpython"), 30)
+    assert name == "source-2" and (pdir / "source").is_symlink()
+    with pytest.raises(projects.ProjectError, match="name_taken"):
+        await projects.create(pdir, "source", "circuitpython")
 
 
 async def test_clone_bad_url(tmp_path):
