@@ -550,3 +550,59 @@ it("retrying a failed restore names the tab's project too (code review #74)", as
     ["file.read", "files-z"],
   ]);
 });
+
+const typeEnd = (host: HTMLElement, s: string) => {
+  const ed = EditorView.findFromDOM(host.querySelector(".cm-editor") as HTMLElement)!;
+  return act(async () => ed.dispatch({ changes: { from: ed.state.doc.length, insert: s } }));
+};
+
+it("a file that turns binary while open is no longer written; typing not yet written is kept (code review #75)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-aa", disk);
+  // edits kept from before stay, the new typing is added to them
+  setOpen("files-aa", { path: "src/code.py", file: { text: "v1" }, text: "v1", saved: "v1", kept: "kept before" });
+  const host = render(b);
+  await act(async () => sleep(10));
+  expect(editorText(host)).toBe("v1");
+  await typeEnd(host, "!");
+  b.binary = true; // replaced by a binary file before the typing was written
+  await act(async () => b.changed(["src/code.py"]));
+  await act(async () => sleep(600));
+  expect(b.writes).toEqual([]);
+  expect(editorText(host)).toBeNull();
+  expect(host.textContent).toContain("Binary file");
+  expect(host.querySelector(".kept-draft pre")?.textContent).toBe("kept before\n\nv1!");
+  expect(getOpen("files-aa")?.kept).toBe("kept before\n\nv1!");
+});
+
+it("a binary file that becomes text while open opens as text; a board-only ghost is not read (code review #75)", async () => {
+  const disk = { text: "x" };
+  const b = fake("files-ab", disk);
+  b.binary = true;
+  (b.state as any).tree = [
+    { path: "src", dir: true },
+    { path: "src/code.py", dir: false },
+    { path: "src/other.py", dir: false },
+  ];
+  (b.state.board as any).status = [{ path: "gone.py", status: "board_only" }];
+  const reads: string[] = [];
+  const action = b.action;
+  b.action = async (name: string, p: any) => {
+    if (name === "file.read") reads.push(p.path);
+    return action(name, p);
+  };
+  const host = render(b);
+  await click(host, "code.py");
+  expect(host.textContent).toContain("Binary file");
+  b.binary = false;
+  disk.text = "text again";
+  await act(async () => b.changed(["src/code.py"]));
+  expect(editorText(host)).toBe("text again");
+  await typeEnd(host, "!");
+  await act(async () => sleep(600));
+  expect(disk.text).toBe("text again!");
+  await click(host, "gone.py");
+  reads.length = 0;
+  await act(async () => b.changed(["src/gone.py"]));
+  expect(reads).toEqual([]);
+});

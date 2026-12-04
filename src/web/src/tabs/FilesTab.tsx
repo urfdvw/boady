@@ -37,11 +37,12 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   const [, setTick] = useState(0);
   const saver = useRef<AutoSaver | null>(null);
   // latest editor state for async answers (closures would see stale values)
-  const live = useRef({ seq: 0, path, text, saved: restored?.saved ?? "" });
-  live.current = { ...live.current, path, text, saved: saver.current?.written ?? live.current.saved };
+  const live = useRef({ seq: 0, path, text, saved: restored?.saved ?? "", binary: false });
 
   const row = fileRow(rows, path);
   const ghost = !!row?.ghost;
+  // a local file shown as binary (not a board-only ghost)
+  live.current = { ...live.current, path, text, saved: saver.current?.written ?? live.current.saved, binary: !!file?.binary && !ghost };
   const rel = path ? srcRel(path) : null;
   const entry = rel !== null ? unsaved.find((e) => e.path === rel) : undefined;
 
@@ -211,11 +212,37 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
       backend.onFilesChanged(async (paths, project) => {
         const p = live.current.path;
         // a draft kept over a changed file is not replaced until the user chooses (#64)
-        if (project !== projectId || !p || !paths.includes(p) || !saver.current || conflict.current) return;
+        if (project !== projectId || !p || !paths.includes(p) || conflict.current) return;
+        if (!saver.current && !live.current.binary) return; // being restored, or a ghost
         try {
           const f = await call("file.read", { path: p });
-          if (live.current.path !== p || f.text === undefined || !saver.current) return;
-          if (saver.current.onDisk(f.text) === "replace") {
+          if (live.current.path !== p) return;
+          const s = saver.current;
+          if (f.text === undefined) {
+            // no longer text: the editor stops writing it, typing not yet written is kept
+            // to copy (code review #75); a write already on its way still lands, and the
+            // change it makes opens the file as text again
+            if (s) {
+              s.dispose();
+              saver.current = null;
+              const unwritten = s.unwritten;
+              const before = keptRef.current;
+              if (unwritten !== null) setKept(before === null ? unwritten : `${before}\n\n${unwritten}`);
+            }
+            setFile(f);
+            setText("");
+            live.current.text = "";
+            return;
+          }
+          if (!s) {
+            if (!live.current.binary) return;
+            makeSaver(p, f.text); // text again (#75)
+            setFile(f);
+            setText(f.text);
+            live.current.text = f.text;
+            return;
+          }
+          if (s.onDisk(f.text) === "replace") {
             setText(f.text);
             live.current.text = f.text;
           }

@@ -37,6 +37,11 @@ export class AutoSaver {
     this.timer = this.pending === null ? null : setTimeout(() => void this.flush(), this.delay);
   }
 
+  /** Typed and not being written yet (a write on its way lands anyway). */
+  get unwritten(): string | null {
+    return this.pending;
+  }
+
   /** Something not on disk yet (typed, or being written). */
   get dirty(): boolean {
     return this.pending !== null || this.inflight !== null;
