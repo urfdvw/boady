@@ -176,6 +176,28 @@ async def test_refresh_rereads_files_whose_stored_copy_is_lost(env, board):
     assert "code.py" not in r["result"]["local_only"]
 
 
+async def test_refresh_fails_when_a_copy_is_lost_while_the_board_is_read(env, board):
+    """Code review #56: the board answers `same` for a copy lost meanwhile: the refresh
+    fails instead of marking a mirror without that file complete."""
+    app, client = env
+    ws = await connect(client, app.token)
+    await project_on_real_board(ws, {"code.py": b"keep me"})
+    m = app.mirror()
+    orig = ws._answer
+
+    def answer(req):
+        if req["op"] == "fs.read_all":
+            assert "code.py" in req["params"]["known"]
+            (m.blobs / m.files()["code.py"]).unlink()
+            return {"files": {}, "same": ["code.py"], "channel": "msc"}
+        return orig(req)
+
+    ws._answer = answer
+    r = await ws.action("board.refresh", {}, "r")
+    assert not r["ok"] and r["error"].startswith("mirror_damaged")
+    assert m.files().keys() == {"code.py"}  # the mirror was not replaced without it
+
+
 async def test_save_refuses_a_mirror_of_another_board(env, board):
     app, client = env
     ws = await connect(client, app.token)
