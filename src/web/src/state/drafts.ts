@@ -8,6 +8,9 @@ export interface OpenFile {
   file: { text?: string; binary?: boolean; size?: number };
   text: string; // editor content
   saved: string; // content on disk when last read or saved
+  /** edits that could not be written because the file is no longer text on disk: kept
+   *  for the user to copy until they discard them (code review #73) */
+  kept?: string;
 }
 
 const store = new Map<string, OpenFile | null>();
@@ -18,7 +21,8 @@ export function setOpen(projectId: string | undefined, f: OpenFile | null): void
   if (projectId) store.set(projectId, f);
 }
 
-export const isDirty = (f: OpenFile | null): boolean => !!f && f.file.text !== undefined && f.text !== f.saved;
+export const isDirty = (f: OpenFile | null): boolean =>
+  !!f && (f.kept !== undefined || (f.file.text !== undefined && f.text !== f.saved));
 
 export const hasUnsaved = (): boolean => [...store.values()].some(isDirty);
 

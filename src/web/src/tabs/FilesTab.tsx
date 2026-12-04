@@ -82,10 +82,14 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     setConflicted(v);
   };
   const restoreP = useRef<Promise<void>>(Promise.resolve());
+  const [kept, setKept] = useState<string | null>(initial?.kept ?? null);
+  const keptRef = useRef(kept);
+  keptRef.current = kept;
   /** Why the open file may not be left yet, or null. */
   const hold = (): string | null => {
     const p = live.current.path;
     if (!p) return null;
+    if (keptRef.current !== null) return t("files.keptFirst", { path: p });
     if (conflict.current) return t("files.draftChoose", { path: p });
     if (restoringRef.current && initial && initial.text !== initial.saved) return t("files.draftRestoreFirst", { path: p });
     return null;
@@ -105,7 +109,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
           saver.current = null;
           setText("");
           live.current.text = "";
-          if (draft !== null) setNote({ ok: false, text: t("files.draftDropped", { path: p }) });
+          if (draft !== null) setKept(draft); // shown to copy until discarded (#73)
           return;
         }
         const disk = f.text;
@@ -147,7 +151,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   useEffect(() => {
     if (restoring) return; // the stored copy (and its draft) stays as it is until the disk is read
     storedFor.current = projectId;
-    setOpen(projectId, path && file ? { path, file, text, saved: saver.current?.written ?? text } : null);
+    setOpen(projectId, path && file ? { path, file, text, saved: saver.current?.written ?? text, ...(kept !== null ? { kept } : {}) } : null);
   });
 
   const read = async (p: string, opening: boolean) => {
@@ -171,7 +175,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
       restoreP.current = restore(); // the restore failed: opening the file retries it
       return;
     }
-    const why = p === live.current.path && conflict.current ? null : hold();
+    const why = p === live.current.path && (conflict.current || keptRef.current !== null) ? null : hold();
     if (why) return setNote({ ok: false, text: why });
     try {
       await saver.current?.settle();
@@ -270,7 +274,8 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
    *  disk version the user has not chosen (code review #72). */
   const touchesHeld = async (paths: string[]): Promise<boolean> => {
     await restoreP.current;
-    const why = rel !== null && paths.includes(rel) ? hold() : null;
+    // kept edits do not stop saving the file: they are not the file any more
+    const why = rel !== null && paths.includes(rel) && keptRef.current === null ? hold() : null;
     if (why) setNote({ ok: false, text: why });
     return !!why;
   };
@@ -445,7 +450,18 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
           ) : restoring ? (
             <div className="empty">{t("common.loading")}</div>
           ) : file?.binary ? (
-            <div className="empty">{t("files.binary", { size: file.size ?? 0 })}</div>
+            <>
+              <div className="empty">{t("files.binary", { size: file.size ?? 0 })}</div>
+              {kept !== null && (
+                <div className="kept-draft">
+                  <div className="notice error">{t("files.draftKept", { path: path ?? "" })}</div>
+                  <pre className="diff-box">{kept}</pre>
+                  <button className="btn" onClick={() => window.confirm(t("files.confirmDiscardKept")) && setKept(null)}>
+                    {t("files.discardKept")}
+                  </button>
+                </div>
+              )}
+            </>
           ) : (
             <CodeEditor
               path={path}

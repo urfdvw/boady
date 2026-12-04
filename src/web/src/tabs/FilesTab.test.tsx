@@ -10,7 +10,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import type { Backend } from "../backend";
 import { I18nContext, translate } from "../i18n";
-import { getOpen, setOpen } from "../state/drafts";
+import { getOpen, isDirty, setOpen } from "../state/drafts";
 import { FilesTab } from "./FilesTab";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -438,5 +438,40 @@ it("a draft in conflict is neither saved nor discarded until the user chooses (c
   await act(async () => sleep(10));
   expect(seen).toEqual([]);
   expect(host.textContent).toContain("Choose what to keep for src/code.py first");
+});
+
+it("edits of a file that is no longer text are kept to copy until discarded (code review #73)", async () => {
+  const b = fake("files-w", { text: "x" });
+  setOpen("files-w", { path: "src/code.py", file: { text: "v1" }, text: "my draft", saved: "v1" });
+  b.binary = true;
+  (b.state.board as any).status = [{ path: "code.py", status: "modified" }];
+  const host = render(b);
+  await act(async () => sleep(10));
+  expect(host.textContent).toContain("Binary file");
+  expect(host.querySelector(".kept-draft pre")?.textContent).toBe("my draft");
+  // the file on disk can still be saved: the kept edits are not the file any more
+  await act(async () => ([...host.querySelectorAll(".editor-head button")].find((x) => x.textContent?.includes(translate("en", "files.save"))) as HTMLElement).click());
+  expect(b.saves).toEqual([["code.py"]]);
+  expect(getOpen("files-w")).toMatchObject({ kept: "my draft" });
+  expect(isDirty(getOpen("files-w"))).toBe(true);
+  await click(host, "other.py"); // leaving would drop them
+  expect(host.textContent).toContain("Copy or discard the kept edits of src/code.py first");
+  // still there after a switch to another tab and back
+  roots.splice(0).forEach((f) => f());
+  const again = render(b);
+  await act(async () => sleep(10));
+  expect(again.querySelector(".kept-draft pre")?.textContent).toBe("my draft");
+  const confirm = window.confirm;
+  window.confirm = () => true;
+  try {
+    await act(async () => (again.querySelector(".kept-draft button") as HTMLElement).click());
+  } finally {
+    window.confirm = confirm;
+  }
+  expect(again.querySelector(".kept-draft")).toBeNull();
+  expect(getOpen("files-w")?.kept).toBeUndefined();
+  b.binary = false;
+  await click(again, "other.py");
+  expect(editorText(again)).toBe("other");
 });
 
