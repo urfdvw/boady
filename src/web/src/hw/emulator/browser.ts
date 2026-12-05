@@ -146,12 +146,17 @@ function db(): Promise<IDBDatabase> {
   });
 }
 
+/** One request in its own transaction. Settles when the transaction does: a request can
+ *  succeed and its transaction still be rolled back (quota, a crash), and then nothing was
+ *  stored, so a write counts only on `complete` (review 2026-12-05, P2). */
 async function idb<T>(store: StoreName, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const d = await db();
   return new Promise((res, rej) => {
-    const req = fn(d.transaction(store, mode).objectStore(store));
-    req.onsuccess = () => res(req.result);
-    req.onerror = () => rej(req.error);
+    const tx = d.transaction(store, mode);
+    const req = fn(tx.objectStore(store));
+    tx.oncomplete = () => res(req.result);
+    // a failed request aborts the transaction (its error event is not prevented): rejected here, once
+    tx.onabort = () => rej(tx.error ?? req.error ?? new Error(`the ${store} transaction was aborted`));
   });
 }
 

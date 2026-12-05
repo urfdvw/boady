@@ -283,3 +283,47 @@ describe("saved switches (review 8, finding 5)", () => {
     expect(link.emulated.board).toBe(board.id);
   });
 });
+
+describe("IndexedDB writes count only once committed (review 2026-12-05, P2)", () => {
+  /** The put request succeeds, then its transaction is aborted (quota, a crash, the browser): nothing is stored. */
+  async function withAbortAfterPut<T>(fn: () => Promise<T>): Promise<T> {
+    const proto = (globalThis as any).IDBObjectStore.prototype;
+    const put = proto.put;
+    proto.put = function (this: IDBObjectStore, ...args: unknown[]) {
+      const req = put.apply(this, args);
+      const tx = this.transaction;
+      req.addEventListener("success", () => tx.abort());
+      return req;
+    };
+    try {
+      return await fn();
+    } finally {
+      proto.put = put;
+    }
+  }
+
+  it("a flash image whose transaction is rolled back is reported as not saved", async () => {
+    await saveFlash("vb-abort", new Uint8Array(16).fill(1));
+    await expect(withAbortAfterPut(() => saveFlash("vb-abort", new Uint8Array(16).fill(2)))).rejects.toThrow(/flash_not_saved/);
+    expect((await loadFlash("vb-abort"))![0]).toBe(1); // the old image, as reported
+  });
+
+  it("a board whose record is rolled back is not reported as created", async () => {
+    await expect(withAbortAfterPut(() => createBoard({ name: "lost", runtime: "micropython" }))).rejects.toBeTruthy();
+    expect((await listBoards()).some((b) => b.name === "lost")).toBe(false);
+  });
+});
+
+it("a write request that fails is reported, not committed as success (review 2026-12-05, P2)", async () => {
+  const proto = (globalThis as any).IDBObjectStore.prototype;
+  const put = proto.put;
+  proto.put = function () {
+    throw Object.assign(new Error("QuotaExceededError"), { name: "QuotaExceededError" });
+  };
+  try {
+    await expect(saveFlash("vb-fail", new Uint8Array(4))).rejects.toThrow(/flash_not_saved: QuotaExceededError/);
+  } finally {
+    proto.put = put;
+  }
+  expect(await loadFlash("vb-fail")).toBeUndefined();
+});
