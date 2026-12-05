@@ -52,7 +52,7 @@ export function Connect({ backend, hw, overlay = false, lost = overlay }: { back
 }
 
 function Choose({ dm, onVirtual }: { dm: DeviceManager; onVirtual(): void }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   return (
     <div className="connect-choose">
       <button className="btn big" disabled={!dm.caps.serial} onClick={() => dm.requestBoard()}>
@@ -69,7 +69,7 @@ function Choose({ dm, onVirtual }: { dm: DeviceManager; onVirtual(): void }) {
           <span className="muted small">{t("connect.virtualHelp")}</span>
         </span>
       </button>
-      {dm.error && <div className="notice error">{dm.error}</div>}
+      {dm.error && <div className="notice error">{translateError(lang, dm.error)}</div>}
     </div>
   );
 }

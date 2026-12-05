@@ -119,14 +119,17 @@ export class EmulatorLink implements SerialLink, EmulatorPins {
     }
   }
 
-  /** Saves the flash if the emulator still answers; always stops it. */
+  /** Saves the flash and always stops the emulator. When the last image could not be read
+   *  or stored, the changes since the last stored one are lost: that is thrown, for the user
+   *  (review 2026-12-05 #3, P2). An emulator that already died was reported by onLost. */
   async close(): Promise<void> {
     const wasOpen = !this.closed;
     this.closed = true;
     try {
       if (wasOpen) await this.save(await this.host.flash());
-    } catch {
-      /* emulator already broken: nothing to save */
+    } catch (e: any) {
+      const msg = String(e?.message || e);
+      throw new Error(msg.startsWith("flash_not_saved") ? msg : `flash_not_saved: ${msg}`);
     } finally {
       this.host.stop();
     }

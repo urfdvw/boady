@@ -327,3 +327,70 @@ it("a write request that fails is reported, not committed as success (review 202
   }
   expect(await loadFlash("vb-fail")).toBeUndefined();
 });
+
+describe("disconnecting a virtual board whose last image is not stored (review 2026-12-05 #3, P2)", () => {
+  /** A running emulator whose flash read can be made to fail. */
+  function host(fill: number) {
+    const h = {
+      stopped: false,
+      readFails: null as string | null,
+      onData: (_b: Uint8Array) => {},
+      write() {},
+      setPin() {},
+      ready: async () => {},
+      flash: async () => {
+        if (h.readFails) throw new Error(h.readFails);
+        return new Uint8Array(2 * 1024 * 1024).fill(fill);
+      },
+      stop() {
+        h.stopped = true;
+      },
+    };
+    return h;
+  }
+
+  async function connected(id: string, fill: number, save: (f: Uint8Array) => Promise<void>) {
+    const { DeviceManager } = await import("../device");
+    const h = host(fill);
+    const link = new EmulatorLink(h, { runtime: "circuitpython", firmware: "x", board: id }, save);
+    const dm = new DeviceManager();
+    const sent: any[] = [];
+    dm.bind({ send: (m) => sent.push(m), state: () => null });
+    await dm.connectEmulator(link, { id, name: id, uid: "U", runtime: "circuitpython", version: "9.2.1", mpy: 6 });
+    return { dm, sent, h, link };
+  }
+
+  it("the failed store is shown, the board still stops and is detached", async () => {
+    await saveFlash("vb-close-quota", new Uint8Array(2 * 1024 * 1024).fill(1));
+    const { dm, sent, h } = await connected("vb-close-quota", 2, async () => {
+      throw new Error("flash_not_saved: QuotaExceededError");
+    });
+    await dm.disconnect();
+    expect(dm.error).toBe("flash_not_saved: QuotaExceededError");
+    expect(h.stopped).toBe(true);
+    expect(sent.at(-1)).toEqual({ type: "device.detached" });
+    expect((await loadFlash("vb-close-quota"))![0]).toBe(1); // the old image: what is lost is said
+  });
+
+  it("a flash that cannot be read at the end is shown too", async () => {
+    const { dm, h } = await connected("vb-close-read", 2, (f) => saveFlash("vb-close-read", f));
+    h.readFails = "emulator_failed: worker gone";
+    await dm.disconnect();
+    expect(dm.error).toBe("flash_not_saved: emulator_failed: worker gone");
+    expect(h.stopped).toBe(true);
+  });
+
+  it("stored at the end after all: an earlier failure is no longer shown", async () => {
+    let fail = true;
+    const { dm, link } = await connected("vb-close-ok", 4, async (f) => {
+      if (fail) throw new Error("flash_not_saved: QuotaExceededError");
+      await saveFlash("vb-close-ok", f);
+    });
+    await link.checkpoint();
+    expect(dm.error).toBe("flash_not_saved: QuotaExceededError");
+    fail = false;
+    await dm.disconnect();
+    expect(dm.error).toBeNull();
+    expect((await loadFlash("vb-close-ok"))![0]).toBe(4);
+  });
+});

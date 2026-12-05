@@ -354,7 +354,18 @@ export class DeviceManager implements Hardware {
     this.tap = null;
     this.virtual = null;
     this.fsMode = null;
-    for (const c of conns) await c.close();
+    let failed: string | null = null;
+    for (const c of conns) {
+      try {
+        await c.close();
+      } catch (e: any) {
+        failed = String(e?.message || e);
+      }
+    }
+    // a virtual board's last flash image was not stored: shown on the connect page; stored
+    // after all, an earlier failure no longer holds
+    if (failed) this.error = failed;
+    else if (this.error?.startsWith("flash_not_saved")) this.error = null;
     this.sink?.send({ type: "device.detached" });
     this.bump();
   }
