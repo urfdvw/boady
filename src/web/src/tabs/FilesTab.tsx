@@ -78,7 +78,10 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   const initial = useRef(restored).current;
   // a binary file is read again too: it may be text by now (#80); a board-only ghost is not
   // on the local disk
-  const reread = useRef(!!initial && !fileRow(rows, initial.path)?.ghost).current;
+  const initialRow = initial ? fileRow(rows, initial.path) : undefined;
+  const reread = useRef(!!initialRow && !initialRow.ghost).current;
+  // a draft whose file is gone by now (deleted or renamed outside while the tab was closed)
+  const goneDraft = useRef(initial && !initialRow && initial.file.text !== undefined && initial.text !== initial.saved ? initial.text : null);
   const [restoring, setRestoringState] = useState(reread);
   const restoringRef = useRef(restoring);
   const setRestoring = (v: boolean) => {
@@ -260,16 +263,41 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     [backend, projectId],
   );
 
-  // the open file disappeared (deleted, renamed, or a ghost that got discarded/saved)
+  // The open file disappeared (deleted or renamed outside, or a ghost that got discarded or
+  // saved). Edits not on disk (typing not written yet, a failed write, a draft in conflict or
+  // from before the tab closed) are kept to copy, as for a file that is no longer text, and
+  // keep the file open until discarded; a clean file just closes (review 2026-12-05, P1).
   useEffect(() => {
-    if (path && !row) {
-      saver.current?.dispose();
+    if (!path || row) return;
+    if (!file?.gone) {
+      const s = saver.current;
+      let lost: string | null = null;
+      if (conflict.current || (s && s.dirty)) lost = live.current.text;
+      else if (!s && goneDraft.current !== null && initial?.path === path) lost = goneDraft.current;
+      goneDraft.current = null;
+      s?.dispose(); // nothing is written back to a file that is gone
       saver.current = null;
+      setConflict(false);
+      setRestoring(false);
+      const before = keptRef.current;
+      if (lost === null && before === null) {
+        setPath(null);
+        setFile(null);
+        return;
+      }
+      if (lost !== null) setKept(before === null ? lost : `${before}\n\n${lost}`);
+      setFile({ gone: true });
+      setText("");
+      live.current.text = "";
+      return;
+    }
+    if (kept === null) {
+      // the kept edits were discarded: the gone file closes
       setPath(null);
       setFile(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows]);
+  }, [rows, kept]);
 
   // board diff of the open file (only for the file still selected, review 13)
   useEffect(() => {
@@ -478,7 +506,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
                 </button>
               </>
             )}
-            {!ghost && (
+            {!ghost && !file?.gone && (
               <>
                 <button className="btn icon" title={t("files.rename")} disabled={!!busy} onClick={() => rename(path)}>
                   <Pencil size={14} />
@@ -513,7 +541,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
           {kept !== null && (
             // shown whatever the file is now: they keep the file open until discarded (code review #77)
             <div className="kept-draft">
-              <div className="notice error">{t("files.draftKept", { path })}</div>
+              <div className="notice error">{t(file?.gone ? "files.draftKeptGone" : "files.draftKept", { path })}</div>
               <pre className="diff-box">{kept}</pre>
               <button className="btn" onClick={() => window.confirm(t("files.confirmDiscardKept")) && setKept(null)}>
                 {t("files.discardKept")}
@@ -536,6 +564,8 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
             ) : (
               <div className="empty">{t("common.loading")}</div>
             )
+          ) : file?.gone ? (
+            <div className="empty">{t("files.gone", { path })}</div>
           ) : file?.binary ? (
             <div className="empty">{t("files.binary", { size: file.size ?? 0 })}</div>
           ) : (

@@ -767,3 +767,84 @@ it("renaming or deleting the open file is refused while its draft or kept edits 
   }
   expect(sent).toContain("file.delete");
 });
+
+/** Like `render`, plus a way to show the tab a new backend state (the tree changed). */
+function renderLive(b: { state: any }) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const draw = () =>
+    root.render(
+      <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+        <FilesTab backend={{ ...(b as object), state: { ...b.state } } as unknown as Backend} landscape />
+      </I18nContext.Provider>,
+    );
+  act(draw);
+  roots.push(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  return { host, rerender: () => act(async () => draw()) };
+}
+
+const removeFromTree = (b: { state: any }, path: string) => {
+  b.state.tree = b.state.tree.filter((e: { path: string }) => e.path !== path);
+};
+
+it("a file deleted or renamed outside keeps the edits that were not written (review 2026-12-05, P1)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-gone-a", disk);
+  const { host, rerender } = renderLive(b);
+  await click(host, "code.py");
+  b.failWrites = "disk full";
+  await typeEnd(host, " my edit");
+  await act(async () => sleep(600)); // the write failed: the text is only in the editor
+  removeFromTree(b, "src/code.py"); // then the file was deleted (or renamed) outside the app
+  await rerender();
+  expect(host.querySelector(".kept-draft pre")?.textContent).toBe("v1 my edit");
+  expect(host.textContent).toContain(translate("en", "files.gone", { path: "src/code.py" }));
+  expect(getOpen("files-gone-a")?.kept).toBe("v1 my edit");
+  await click(host, "other.py"); // leaving would drop them
+  expect(host.textContent).toContain("Copy or discard the kept edits of src/code.py first");
+  const confirm = window.confirm;
+  window.confirm = () => true;
+  try {
+    await act(async () => (host.querySelector(".kept-draft button") as HTMLElement).click());
+  } finally {
+    window.confirm = confirm;
+  }
+  expect(host.querySelector(".kept-draft")).toBeNull(); // discarded: the file closes
+  expect(editorText(host)).toBeNull();
+  expect(getOpen("files-gone-a")).toBeNull();
+});
+
+it("typing not written yet survives a delete outside too; a clean file just closes (review 2026-12-05, P1)", async () => {
+  const b = fake("files-gone-b", { text: "v1" });
+  const { host, rerender } = renderLive(b);
+  await click(host, "code.py");
+  await typeEnd(host, "!"); // within the 400 ms before the write
+  removeFromTree(b, "src/code.py");
+  await rerender();
+  expect(host.querySelector(".kept-draft pre")?.textContent).toBe("v1!");
+  await act(async () => sleep(600));
+  expect(b.writes).toEqual([]); // nothing is written back to a deleted file
+
+  const c = fake("files-gone-c", { text: "v1" });
+  const other = renderLive(c);
+  await click(other.host, "code.py");
+  removeFromTree(c, "src/code.py");
+  await other.rerender();
+  expect(other.host.querySelector(".kept-draft")).toBeNull();
+  expect(editorText(other.host)).toBeNull();
+  expect(getOpen("files-gone-c")).toBeNull();
+});
+
+it("a draft from before the tab closed is kept when its file is gone by now (review 2026-12-05, P1)", async () => {
+  const b = fake("files-gone-d", { text: "v1" });
+  setOpen("files-gone-d", { path: "src/code.py", file: { text: "v1" }, text: "typed before", saved: "v1" });
+  removeFromTree(b, "src/code.py");
+  const { host } = renderLive(b);
+  await act(async () => sleep(10));
+  expect(host.querySelector(".kept-draft pre")?.textContent).toBe("typed before");
+  expect(getOpen("files-gone-d")?.kept).toBe("typed before");
+});

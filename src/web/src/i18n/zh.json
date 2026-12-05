@@ -396,5 +396,7 @@
   "err.no_code": "gh 没有显示一次性代码。",
   "conn.offlineHelpApp": "后端运行在 Pixel 的 Linux 终端里。打开终端 App，用 ~/boady/.venv/bin/python ~/boady/run.py 启动后端，并在终端询问时允许转发 8765 端口。本页会自动重新连接。",
   "conn.openTerminal": "打开终端",
-  "settings.batterySettings": "电池优化设置"
+  "settings.batterySettings": "电池优化设置",
+  "files.gone": "{path} 已不存在：它在 boady 之外被删除或改名了。",
+  "files.draftKeptGone": "您对 {path} 最后的编辑没有写入：这个文件在 boady 之外被删除或改名了。这些编辑显示在下面，请复制需要的部分。在您丢弃之前，它们会一直保留。"
 }

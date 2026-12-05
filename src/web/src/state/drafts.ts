@@ -5,7 +5,8 @@
  */
 export interface OpenFile {
   path: string;
-  file: { text?: string; binary?: boolean; size?: number };
+  /** gone: the file was deleted or renamed outside while its edits were kept */
+  file: { text?: string; binary?: boolean; size?: number; gone?: boolean };
   text: string; // editor content
   saved: string; // content on disk when last read or saved
   /** edits that could not be written because the file is no longer text on disk: kept

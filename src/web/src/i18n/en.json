@@ -396,5 +396,7 @@
   "err.no_code": "gh did not show a one-time code.",
   "conn.offlineHelpApp": "The backend runs in the Pixel's Linux terminal. Open the Terminal app, start it with ~/boady/.venv/bin/python ~/boady/run.py, and allow port 8765 when the terminal asks to forward it. This page reconnects by itself.",
   "conn.openTerminal": "Open Terminal",
-  "settings.batterySettings": "Battery optimisation settings"
+  "settings.batterySettings": "Battery optimisation settings",
+  "files.gone": "{path} no longer exists: it was deleted or renamed outside boady.",
+  "files.draftKeptGone": "Your last edits of {path} were not written: the file was deleted or renamed outside boady. They are below: copy what you need. They are kept until you discard them."
 }
