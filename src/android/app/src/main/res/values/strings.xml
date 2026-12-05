@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">boady</string>
+    <string name="channel_board">Board connection</string>
+    <string name="channel_chat">Chat</string>
+    <string name="board_connected">Connected to a board</string>
+    <string name="board_connected_text">boady keeps the board connection while it is in the background.</string>
+    <string name="choose_port">Choose the board\'s serial port</string>
+    <string name="no_ports">No USB serial device is connected.</string>
+    <string name="turn_ended">Claude finished</string>
+    <string name="approval">Claude is waiting for your approval</string>
+</resources>

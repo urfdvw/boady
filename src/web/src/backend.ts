@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Connection, Hardware } from "./adapters/types";
+import { notifyInBackground } from "./android";
 
 export type ProjectType = "circuitpython" | "micropython";
 
@@ -80,7 +81,7 @@ export interface BackendState {
   device: DeviceInfo;
   serial: { lock: Record<string, string | null> };
   agent: { running: boolean };
-  auth: { claude: any; github: any };
+  auth: { claude: any; github: any; github_login?: { status: "waiting" | "done" | "error"; code?: string; url?: string; error?: string } | null };
   tree: TreeEntry[];
   git: { status: GitChange[]; log: Commit[]; remotes: string[] };
   board: BoardState;
@@ -253,6 +254,7 @@ export class Backend {
       case "permission_request":
         this.pending.set(m.request_id, m);
         if (!this.items.some((i) => i.id === m.request_id)) {
+          notifyInBackground("approval"); // APK in the background: the launcher dot
           const { type: _t, request_id, kind: _k, ...rest } = m;
           this.items = [...this.items, { id: request_id, kind: "permission", request_id, status: "pending", ...rest }];
         }
@@ -315,6 +317,7 @@ export class Backend {
         this.running = false;
         this.partial = "";
         if (!this.chatVisible) this.turnEndedUnseen = true;
+        notifyInBackground("turn_end");
         break;
       case "permission_resolved":
         this.pending.delete(m.request_id);

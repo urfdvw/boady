@@ -3,6 +3,7 @@
  * accessed through the File System Access API. The chosen directory handle is
  * kept in IndexedDB so the user picks the drive only once.
  */
+import { rehydrateSaf } from "../android/safShim";
 import { excluded } from "./syncRules";
 
 const DB = "boady";
@@ -38,7 +39,8 @@ export async function loadDriveHandle(): Promise<FileSystemDirectoryHandle | nul
     const db = await idb();
     return await new Promise((res) => {
       const req = db.transaction(STORE).objectStore(STORE).get(KEY);
-      req.onsuccess = () => res((req.result as FileSystemDirectoryHandle) ?? null);
+      // the APK's SAF handle is stored as plain data and rebuilt here
+      req.onsuccess = () => res((rehydrateSaf(req.result) as FileSystemDirectoryHandle) ?? null);
       req.onerror = () => res(null);
     });
   } catch {

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Backend } from "../backend";
+import { isAndroidApp, openTerminalApp } from "../android";
 import { useI18n } from "../i18n";
 
 export function Pairing({ backend }: { backend: Backend }) {
@@ -51,7 +52,12 @@ export function Offline({ backend }: { backend: Backend }) {
     <div className="center-page">
       <h1>boady</h1>
       <h3>{t("conn.offline")}</h3>
-      <p className="muted">{t("conn.offlineHelp")}</p>
+      <p className="muted">{t(isAndroidApp() ? "conn.offlineHelpApp" : "conn.offlineHelp")}</p>
+      {isAndroidApp() && (
+        <button className="btn primary" onClick={openTerminalApp}>
+          {t("conn.openTerminal")}
+        </button>
+      )}
       <span className="spinner" />
     </div>
   );

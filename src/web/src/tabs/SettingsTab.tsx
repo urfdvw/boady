@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { isAndroidApp, openBatterySettings, openTerminalApp } from "../android";
 import type { Backend } from "../backend";
-import { useI18n, type Lang } from "../i18n";
+import { translateError, useI18n, type Lang } from "../i18n";
 import { Login } from "../pages/Login";
 
 export function SettingsTab({ backend, onOpenOnboarding, onLanguage }: { backend: Backend; onOpenOnboarding(): void; onLanguage(l: Lang): void }) {
@@ -63,6 +64,7 @@ export function SettingsTab({ backend, onOpenOnboarding, onLanguage }: { backend
           <span>{t("settings.github")}</span>
           <span className="muted">{t("settings.ghState", { state: ghState })}</span>
         </div>
+        {gh?.installed && <GithubLogin backend={backend} />}
         <div className="button-row">
           <button className="btn" disabled={checking} onClick={check}>
             {t("settings.check")}
@@ -93,6 +95,16 @@ export function SettingsTab({ backend, onOpenOnboarding, onLanguage }: { backend
       <section>
         <h3>{t("settings.keepalive")}</h3>
         <p className="muted">{t("settings.keepaliveHelp")}</p>
+        {isAndroidApp() && (
+          <div className="button-row">
+            <button className="btn" onClick={openTerminalApp}>
+              {t("conn.openTerminal")}
+            </button>
+            <button className="btn" onClick={openBatterySettings}>
+              {t("settings.batterySettings")}
+            </button>
+          </div>
+        )}
       </section>
       <section>
         <h3>{t("settings.onboarding")}</h3>
@@ -100,6 +112,56 @@ export function SettingsTab({ backend, onOpenOnboarding, onLanguage }: { backend
           {t("settings.openOnboarding")}
         </button>
       </section>
+    </div>
+  );
+}
+
+/** GitHub device flow (spec「GitHub 登录」): the backend runs `gh auth login --web`; the code and page are shown here. */
+function GithubLogin({ backend }: { backend: Backend }) {
+  const { t, lang } = useI18n();
+  const flow = backend.state?.auth?.github_login as { status: string; code?: string; url?: string; error?: string } | null | undefined;
+  const loggedIn = !!backend.state?.auth?.github?.logged_in;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const start = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await backend.action("github.start");
+    } catch (e: any) {
+      setErr(translateError(lang, e.message));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (flow?.status === "waiting") {
+    return (
+      <div className="gh-login">
+        <p>{t("github.enterCode")}</p>
+        <p>
+          <code className="gh-code select-all">{flow.code}</code>
+        </p>
+        <div className="button-row">
+          <a className="btn primary" href={flow.url} target="_blank" rel="noreferrer">
+            {t("github.openPage")}
+          </a>
+          <button className="btn" onClick={() => backend.action("github.cancel")}>
+            {t("common.cancel")}
+          </button>
+        </div>
+        <p className="muted">{t("github.waiting")}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="gh-login">
+      {flow?.status === "done" && <div className="notice">{t("github.done")}</div>}
+      {flow?.status === "error" && <div className="notice error">{translateError(lang, flow.error || "")}</div>}
+      {err && <div className="notice error">{err}</div>}
+      <button className="btn" disabled={busy} onClick={start}>
+        {loggedIn ? t("github.signInAgain") : t("github.signIn")}
+      </button>
+      {busy && <span className="spinner" />}
     </div>
   );
 }

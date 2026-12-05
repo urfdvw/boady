@@ -17,7 +17,7 @@ from typing import Any, Awaitable, Callable
 
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 
-from . import commitmsg, files, gitops, identify, libraries, login, mcp_tools, pairing, permissions, projects, sync
+from . import commitmsg, files, github_login, gitops, identify, libraries, login, mcp_tools, pairing, permissions, projects, sync
 from .agent import AgentBusy, AgentSession, claude_env
 from .config import PROJECT_TYPES, Paths
 from .hardware import INTERRUPTED, DeviceState, HardwareBridge, HardwareError
@@ -77,6 +77,9 @@ class App:
         self._identify_task: asyncio.Task | None = None
         self.watcher: Watcher | None = None
         self.setup_token: login.SetupToken | None = None
+        self.gh_flow: github_login.DeviceFlow | None = None
+        # GitHub device-flow login shown in Settings: {status: waiting|done|error, code?, url?, error?}
+        self.gh_login: dict[str, Any] | None = None
         self._auth_checked = False
 
     # ------------------------------------------------------------------ io
@@ -151,7 +154,7 @@ class App:
             "device": self.bridge.device.to_dict(),
             "serial": {"lock": self.bridge.lock_owner},
             "agent": {"running": bool(self.session and self.session.running)},
-            "auth": self.auth_status,
+            "auth": {**self.auth_status, "github_login": self.gh_login},
             "tree": [],
             "git": {"status": [], "log": [], "remotes": []},
             "board": {"status": [], "mirror_time": None, "stale": True, "complete": False},
@@ -553,6 +556,34 @@ class App:
         await self.push_state()
         return self.auth_status
 
+    async def github_login_start(self) -> dict[str, Any]:
+        """``gh auth login --web``: the code and page go to the frontend; the end of the
+        flow (signed in and ``gh auth setup-git`` done, or an error) updates the state."""
+        gh = github_login.gh_command()
+        if gh is None:
+            raise github_login.GithubLoginError("gh_missing: install the GitHub CLI (gh)")
+        if self.gh_flow:
+            self.gh_flow.cancel()
+
+        async def done(error: str | None) -> None:
+            if self.gh_flow is not flow:
+                return  # cancelled or replaced
+            self.gh_flow = None
+            self.gh_login = {"status": "error", "error": error} if error else {"status": "done"}
+            await self.refresh_auth()
+            await self.push_state()
+
+        flow = self.gh_flow = github_login.DeviceFlow(gh, done)
+        try:
+            shown = await flow.start()
+        except github_login.GithubLoginError:
+            if self.gh_flow is flow:
+                self.gh_flow = None
+            raise
+        self.gh_login = {"status": "waiting", **shown}
+        await self.push_state()
+        return shown
+
     async def refresh_auth(self) -> dict[str, Any]:
         claude = await login.status(self.paths.claude_token_file)
         gh: dict[str, Any] = {"installed": shutil.which("gh") is not None, "logged_in": False}
@@ -581,7 +612,7 @@ class App:
         try:
             result = await self.run_action(str(name), params)
             await self.reply_to(conn, {"type": "action.result", "id": rid, "ok": True, "result": result})
-        except (projects.ProjectError, files.PathError, ProcError, ValueError, HardwareError, libraries.LibraryError, sync.SrcPathError, login.LoginError) as e:
+        except (projects.ProjectError, files.PathError, ProcError, ValueError, HardwareError, libraries.LibraryError, sync.SrcPathError, login.LoginError, github_login.GithubLoginError) as e:
             await self.reply_to(conn, {"type": "action.result", "id": rid, "ok": False, "error": str(e)})
         except Exception as e:
             log.exception("action %s failed", name)
@@ -772,6 +803,15 @@ class App:
             return await self._after_login()
         if name == "login.status":
             return await self._after_login()
+        if name == "github.start":
+            return await self.github_login_start()
+        if name == "github.cancel":
+            if self.gh_flow:
+                self.gh_flow.cancel()
+                self.gh_flow = None
+            self.gh_login = None
+            await self.push_state()
+            return {}
         if name == "login.cancel":
             if self.setup_token:
                 self.setup_token.close()

@@ -6,7 +6,8 @@
  * connect flow's board-side steps (D51): virtual boards and the CircuitPython
  * filesystem check.
  */
-import type { Hardware, HardwareCaps, HwSink } from "../adapters/types";
+import type { FrontendMode, Hardware, HardwareCaps, HwSink } from "../adapters/types";
+import { isAndroidApp } from "../android/bridge";
 import { fromBase64, fromUtf8, sleep, toBase64, utf8 } from "./bytes";
 import { hashOnBoard, listFiles, readFile, removeFiles, writeVerified } from "./boardFs";
 import { cpAutoreloadOff, cpAutoreloadRestore, cpFinishWrite, cpPrepareWrite, cpRecover, type CpWriteState } from "./cpAccess";
@@ -64,7 +65,7 @@ export function choosePorts<P extends { getInfo(): SerialPortInfo }>(available: 
 
 export class DeviceManager implements Hardware {
   caps: HardwareCaps;
-  mode = "browser" as const;
+  mode: FrontendMode = isAndroidApp() ? "apk" : "browser";
   conns: Partial<Record<PortName, SerialLink>> = {};
   /** Raw output per port, for the xterm.js console. */
   history: Record<PortName, SerialHistory> = { repl: new SerialHistory(), data: new SerialHistory() };

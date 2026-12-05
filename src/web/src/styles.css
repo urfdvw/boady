@@ -1176,3 +1176,7 @@ code {
 .login-embedded {
   margin-top: 8px;
 }
+
+/* GitHub device-flow login (Settings) */
+.gh-login { margin: 8px 0; }
+.gh-code { font-size: 1.6em; letter-spacing: 0.12em; padding: 4px 8px; }

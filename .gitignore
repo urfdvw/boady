@@ -10,3 +10,10 @@ __pycache__/
 *.keystore
 keystore.properties
 src/android/signing/
+
+# Android build (src/android)
+src/android/local.properties
+src/android/.gradle/
+src/android/.kotlin/
+src/android/build/
+src/android/app/build/
