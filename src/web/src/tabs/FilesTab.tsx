@@ -5,7 +5,7 @@ import { CodeEditor } from "../components/CodeEditor";
 import { DiffView } from "../components/DiffView";
 import { translateError, useI18n } from "../i18n";
 import { AutoSaver } from "../state/autosave";
-import { getOpen, readApplies, setOpen, type OpenFile, type ReadTicket } from "../state/drafts";
+import { addWriter, getOpen, readApplies, setOpen, type OpenFile, type ReadTicket } from "../state/drafts";
 import { fileRow, mergeTree, rowKey, srcRel, SRC, visibleRows, type Mark } from "../state/fileTree";
 
 const MARK_CLASS: Record<Mark, string> = { A: "mark-a", D: "mark-d", M: "mark-m" };
@@ -153,19 +153,30 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   }, []);
   // the project the open file was stored for (the store is per project)
   const storedFor = useRef<string | undefined>(projectId);
-  // closing the tab writes what is still pending; once written, the stored copy is no draft
-  useEffect(
-    () => () => {
+  // closing the tab writes what is still pending; once written, the stored copy is no draft.
+  // A commit waits for the open file's writes, also for this last one (review 2026-12-05 #3).
+  useEffect(() => {
+    const off = addWriter(projectId, async () => {
+      await restoreP.current;
+      await saver.current?.settle();
+    });
+    return () => {
+      off();
       const s = saver.current;
       const pid = storedFor.current;
       s?.dispose();
-      void s?.flush().then(() => {
-        const cur = getOpen(pid);
-        if (cur && !s.dirty && cur.text === s.written) setOpen(pid, { ...cur, saved: s.written });
-      });
-    },
-    [],
-  );
+      if (!s) return;
+      const last = addWriter(pid, () => s.settle());
+      void s
+        .flush()
+        .then(() => {
+          const cur = getOpen(pid);
+          if (cur && !s.dirty && cur.text === s.written) setOpen(pid, { ...cur, saved: s.written });
+        })
+        .finally(last);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // keep the open file and the draft outside the component (survives tab switches)
   useEffect(() => {

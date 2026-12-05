@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { Backend } from "../backend";
 import { DiffView } from "../components/DiffView";
 import { translateError, useI18n } from "../i18n";
+import { settleWrites } from "../state/drafts";
 
 /**
  * Version tab (D49): the local git's changes, diffs and history. Pull (with a
@@ -55,6 +56,9 @@ export function VersionTab({ backend }: { backend: Backend }) {
     run(
       "commit",
       async () => {
+        // the commit takes the files on disk: typing not written yet goes there first, and a
+        // write that failed stops the commit (review 2026-12-05 #3, P1)
+        await settleWrites(st?.project?.id);
         const r = await backend.action("git.commit_push", { message: message.trim() });
         setMessage("");
         return r;

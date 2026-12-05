@@ -27,6 +27,30 @@ export const isDirty = (f: OpenFile | null): boolean =>
 
 export const hasUnsaved = (): boolean => [...store.values()].some(isDirty);
 
+/** Per project, what brings its typed edits to disk (the Files tab's autosave, also the last
+ *  write after the tab closed): work that takes the files as they are on disk (a commit)
+ *  waits for them (review 2026-12-05 #3, P1). */
+const writers = new Map<string, Set<() => Promise<void>>>();
+
+export function addWriter(projectId: string | undefined, settle: () => Promise<void>): () => void {
+  if (!projectId) return () => {};
+  let set = writers.get(projectId);
+  if (!set) writers.set(projectId, (set = new Set()));
+  set.add(settle);
+  return () => set.delete(settle);
+}
+
+/** Every edit of the project is on disk, or this throws ``edits_not_written``. */
+export async function settleWrites(projectId: string | undefined): Promise<void> {
+  for (const settle of [...(writers.get(projectId ?? "") ?? [])]) {
+    try {
+      await settle();
+    } catch (e: any) {
+      throw new Error(`edits_not_written: ${e?.message || e}`);
+    }
+  }
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", (e) => {
     if (hasUnsaved()) e.preventDefault();

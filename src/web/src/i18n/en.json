@@ -394,6 +394,7 @@
   "err.gh_failed": "The GitHub sign-in failed.",
   "err.setup_git_failed": "Signed in, but git could not be set up to use the login.",
   "err.no_code": "gh did not show a one-time code.",
+  "err.edits_not_written": "Nothing was committed: the last edits of the open file are not written yet.",
   "conn.offlineHelpApp": "The backend runs in the Pixel's Linux terminal. Open the Terminal app, start it with ~/boady/.venv/bin/python ~/boady/run.py, and allow port 8765 when the terminal asks to forward it. This page reconnects by itself.",
   "conn.openTerminal": "Open Terminal",
   "settings.batterySettings": "Battery optimisation settings",

@@ -394,6 +394,7 @@
   "err.gh_failed": "GitHub 登录失败。",
   "err.setup_git_failed": "已登录，但无法让 git 使用这个登录。",
   "err.no_code": "gh 没有显示一次性代码。",
+  "err.edits_not_written": "没有提交：打开的文件还有最后的编辑没写入。",
   "conn.offlineHelpApp": "后端运行在 Pixel 的 Linux 终端里。打开终端 App，用 ~/boady/.venv/bin/python ~/boady/run.py 启动后端，并在终端询问时允许转发 8765 端口。本页会自动重新连接。",
   "conn.openTerminal": "打开终端",
   "settings.batterySettings": "电池优化设置",

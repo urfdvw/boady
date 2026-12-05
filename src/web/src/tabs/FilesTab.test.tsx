@@ -12,6 +12,7 @@ import type { Backend } from "../backend";
 import { I18nContext, translate } from "../i18n";
 import { getOpen, isDirty, setOpen } from "../state/drafts";
 import { FilesTab } from "./FilesTab";
+import { VersionTab } from "./VersionTab";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -905,4 +906,101 @@ it("a file deleted while its draft is being restored keeps the draft (review 202
   expect(host.textContent).toContain(translate("en", "files.gone", { path: "src/code.py" }));
   expect(host.textContent).not.toContain("not_found");
   expect(getOpen("files-ghost-c")?.kept).toBe("typed before");
+});
+
+/** The Files and Version tabs side by side on one backend; a commit records what is on disk. */
+function withVersionTab(projectId: string, disk: { text: string }) {
+  const b = fake(projectId, disk);
+  (b.state as any).git = { status: [{ path: "src/code.py", status: "modified" }], log: [], remotes: [] };
+  const commits: string[] = [];
+  const action = b.action;
+  (b as any).action = async (name: string, p: any) => {
+    if (name === "git.commit_push") return commits.push(disk.text), { hash: "h", message: "m", pushed: false };
+    return action(name, p);
+  };
+  const host = render(b);
+  const version = document.createElement("div");
+  document.body.appendChild(version);
+  const root = createRoot(version);
+  act(() =>
+    root.render(
+      <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+        <VersionTab backend={b as unknown as Backend} />
+      </I18nContext.Provider>,
+    ),
+  );
+  roots.push(() => {
+    act(() => root.unmount());
+    version.remove();
+  });
+  const commit = () => act(async () => ([...version.querySelectorAll("button")].find((x) => x.textContent?.trim() === "Commit") as HTMLElement).click());
+  return { b, host, version, commits, commit };
+}
+
+it("a commit right after typing takes the typed text: the write goes first (review 2026-12-05 #3, P1)", async () => {
+  const disk = { text: "v1" };
+  const { host, commits, commit } = withVersionTab("files-commit-a", disk);
+  await click(host, "code.py");
+  await typeEnd(host, " new"); // within the 400 ms before the write
+  await commit();
+  expect(commits).toEqual(["v1 new"]);
+});
+
+it("a write that fails stops the commit (review 2026-12-05 #3, P1)", async () => {
+  const disk = { text: "v1" };
+  const { b, host, version, commits, commit } = withVersionTab("files-commit-b", disk);
+  await click(host, "code.py");
+  b.failWrites = "disk full";
+  await typeEnd(host, " new");
+  await commit();
+  expect(commits).toEqual([]);
+  expect(version.textContent).toContain(translate("en", "err.edits_not_written"));
+});
+
+it("a commit just after the Files tab closed waits for its last write (review 2026-12-05 #3, P1)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-commit-c", disk);
+  (b.state as any).git = { status: [{ path: "src/code.py", status: "modified" }], log: [], remotes: [] };
+  const commits: string[] = [];
+  const action = b.action;
+  (b as any).action = async (name: string, p: any) => {
+    if (name === "git.commit_push") return commits.push(disk.text), { hash: "h", message: "m", pushed: false };
+    return action(name, p);
+  };
+  const files = document.createElement("div");
+  document.body.appendChild(files);
+  const filesRoot = createRoot(files);
+  act(() =>
+    filesRoot.render(
+      <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+        <FilesTab backend={b as unknown as Backend} landscape />
+      </I18nContext.Provider>,
+    ),
+  );
+  await click(files, "code.py");
+  await typeEnd(files, " new");
+  b.holdWrites = true; // the last write takes its time
+  act(() => filesRoot.unmount()); // the tab closes: its last write starts
+  files.remove();
+  const version = document.createElement("div");
+  document.body.appendChild(version);
+  const root = createRoot(version);
+  act(() =>
+    root.render(
+      <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+        <VersionTab backend={b as unknown as Backend} />
+      </I18nContext.Provider>,
+    ),
+  );
+  roots.push(() => {
+    act(() => root.unmount());
+    version.remove();
+  });
+  const clicked = act(async () => ([...version.querySelectorAll("button")].find((x) => x.textContent?.trim() === "Commit") as HTMLElement).click());
+  await act(async () => sleep(20));
+  expect(commits).toEqual([]); // still waiting for the write
+  b.release();
+  await clicked;
+  await act(async () => sleep(10));
+  expect(commits).toEqual(["v1 new"]);
 });
