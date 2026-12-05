@@ -4,25 +4,33 @@ Your microcontroller coding buddy.
 
 boady lets you do agent coding for **CircuitPython** and **MicroPython** boards with Claude Code, from a computer or an Android phone. Claude Code runs in a small backend on your own device and signs in with your Claude subscription (no API key). The web frontend shows the conversation and talks to your board over USB (Web Serial, and the CIRCUITPY drive for CircuitPython), or runs a virtual board in the browser.
 
-> Status: phase 3 of 5 — chat, files, git, settings, CircuitPython and MicroPython boards over USB in desktop Chrome (serial console, saving to the board, plotter, libraries) and virtual boards in the browser. The Android app comes in phases 4–5. See `Specs/additional_specs.md`.
+> Status: phases 1–5 implemented — chat, files, git, settings, CircuitPython and MicroPython boards over USB in desktop Chrome and in the Android app, virtual boards in the browser. The phone setup (Linux terminal + app) still has to be tried on the Pixel. See `Specs/additional_specs.md`.
 
-## Install (computer)
+## Install
 
-Requirements: Python 3.10+, git, and the [Claude Code](https://docs.claude.com/en/docs/claude-code) CLI (`claude` on your PATH; boady can log it in for you). `gh` is optional, for creating GitHub repositories.
-
-```bash
-git clone https://github.com/urfdvw/boady.git
-```
+Requirements: Python 3.10+, git and the [Claude Code](https://docs.claude.com/en/docs/claude-code) CLI (`claude`; install it yourself, boady can sign it in). `gh` (GitHub CLI) is needed only to sign in to GitHub, clone private repositories and publish.
 
 ```bash
-cd boady && pip install -r src/backend/requirements.txt
+curl -fsSL https://raw.githubusercontent.com/urfdvw/boady/main/install.sh | bash
 ```
+
+The installer puts boady in `~/boady` with its own Python environment (Debian/Ubuntu: it installs python3-venv, git, gh and qrencode with apt; macOS: it only checks), then prints the start command and the pairing code. Run it again to upgrade. Start the backend by hand and keep that terminal open:
 
 ```bash
-python run.py
+~/boady/.venv/bin/python ~/boady/run.py
 ```
 
-`run.py` prints a pairing code and a link like `http://127.0.0.1:8765/#token=…`. Open the link in Chrome; the page remembers the code. To see the code again: `python run.py --show-token`. The backend only listens on 127.0.0.1.
+It prints a pairing code and a link like `http://127.0.0.1:8765/#token=…`. On a computer, open the link in Chrome; the page remembers the code. To see the code again: `~/boady/.venv/bin/python ~/boady/run.py --show-token`. The backend only listens on 127.0.0.1.
+
+### On the phone (Pixel): Linux terminal + the boady app
+
+1. Turn on the Linux terminal (Settings → System → Developer options → Linux development environment) and open the **Terminal** app.
+2. In the terminal: install Claude Code, run the installer above, then start the backend with the printed command. When the terminal asks to forward port **8765**, allow it.
+3. Keep the Terminal app open (do not swipe it away from recent apps: that shuts Linux down) and set its battery use to **Unrestricted**.
+4. Install the app: download [`dist/android/boady.apk`](https://github.com/urfdvw/boady/raw/main/dist/android/boady.apk) on the phone and open it (allow installing apps from your browser). Open boady and paste the pairing code once.
+5. Plug the board in with a USB-C OTG adapter. The app talks to the board over USB serial (and the CIRCUITPY drive if the phone mounts it) and keeps the connection while it is in the background.
+
+If the backend is not running, the app says so and has a button to open the Terminal.
 
 ## Using boady
 
@@ -63,7 +71,7 @@ Chat, Files, Version, Serial, Plot, Library, Device, Emulator (virtual boards on
 - **Library**: CircuitPython uses circup (bundle names); MicroPython uses mip (micropython-lib names, `github:org/repo` or a URL). Libraries are installed into `src/lib` and reach the board when you save.
 - **Device**: the board (real or virtual), UID, runtime, firmware, filesystem access, channel, when the board was last read and how many files are unsaved; **Read board**, **Save all**, **Add data port** (CircuitPython: after enabling it in `boot.py`, pick the second interface), **Disconnect**.
 - **Emulator** (virtual boards): the Pico with a virtual LED and button on every GPIO. LEDs behave like real LEDs (lit only while the pin is driven to their lighting level; the on-board LED is GP25 → resistor → LED → GND as on a real Pico); holding a button (or switching it on) drives the pin low or high, releasing it leaves the pin to its pull resistor. Tap a pin name to choose push button or switch, the level it drives, and whether its LED is wired to GND or to 3V3; the settings belong to the virtual board. Pinch (touch) or Ctrl+wheel (computer) to zoom, drag to move.
-- **Settings**: language (English / 中文), Claude account (sign in again), pairing code reset, project list.
+- **Settings**: language (English / 中文), Claude account (sign in again), GitHub sign-in (a one-time code for github.com/login/device), pairing code reset, keep-alive hints for the phone, project list.
 
 Your conversation is tied to the project: closing the browser or restarting the backend resumes the same Claude session.
 

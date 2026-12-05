@@ -30,8 +30,9 @@ src/backend/tests/      pytest suite
 src/web/                React frontend (Vite + TypeScript); src/web/src/hw/ = Web Serial, raw REPL, MSC, sync
 src/prompts/            ALL prompt text (.md): system prompts, project CLAUDE.md templates, one-shot tasks
 src/shared/             data read by both backend and frontend (sync_exclude.json: files never synced)
-src/android/            APK shell (phase 5)
-dist/web/               built frontend — committed; it is the release
+src/android/            APK shell (Java): WebView + USB serial + SAF bridge, foreground service
+install.sh              one-line installer (Linux terminal / Debian / macOS)
+dist/web/, dist/android/  built frontend and APK — committed; they are the release
 ```
 
 Prompts are files under `src/prompts/`; code only references them, never inline prompt strings.
@@ -52,9 +53,11 @@ End to end without hardware, with real Claude: start a backend (logged in to Cla
 
 During frontend work `npm run dev` in `src/web` proxies `/ws` to a backend on port 8765.
 
+Android app (`src/android`, D65): JDK 21 and the Android SDK (platform 36, build-tools 36.1.0; `src/android/local.properties` with `sdk.dir=…`, git-ignored). `./gradlew testDebugUnitTest lintDebug assembleDebug` in `src/android` builds and checks a debug APK (`adb install -r app/build/outputs/apk/debug/app-debug.apk`); `./build-release.sh` builds the signed release into `dist/android/boady.apk` and needs the release key (`keystore.properties` + `signing/boady-release.jks`, git-ignored, backed up separately). The page-side shims (`src/web/src/android/`) are tested in `npm test`. `install.sh` (repository root) is the user installer; try changes with `BOADY_DIR=<scratch> BOADY_REPO=$PWD BOADY_BRANCH=<branch> bash install.sh`.
+
 ## Release
 
-Every release rebuilds `dist/` (`npm run build`) and commits it. No GitHub Releases. Users upgrade with `git pull` and a restart. The APK signing key lives in the project directory but is git-ignored and must be backed up separately.
+Every release rebuilds `dist/` (`npm run build`; for app changes also `src/android/build-release.sh`, after bumping `versionCode` / `versionName` in `src/android/app/build.gradle.kts`) and commits it. No GitHub Releases. Users upgrade by running `install.sh` again (or `git pull`) and restarting the backend; the app only when `dist/android/boady.apk` changed. The APK signing key lives in the project directory but is git-ignored and must be backed up separately.
 
 ## At the end of every phase
 

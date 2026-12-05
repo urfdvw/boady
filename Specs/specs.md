@@ -8,9 +8,9 @@ Nov 21, 2026 · @River
 
 **分阶段路线**
 
-1. **第一步（本文主体）**：手机后端跑在 Termux 里，一行命令安装；只支持 USB 连接板子。
+1. **第一步（本文主体）**：手机后端跑在 Pixel 自带的 Linux 终端（Android 虚拟化框架中的 Debian 虚拟机）里，一行命令安装；只支持 USB 连接板子。（主人决定，2026-12-04，取代 Termux。）
 2. **未来路线**：
-   - 集成 Linux：APK 内置 Linux 环境（proot + rootfs），不再依赖 Termux。
+   - 集成 Linux：APK 内置 Linux 环境，不再依赖系统的 Linux 终端。
    - BLE 与 WiFi 连接：通过 CircuitPython Web Workflow / BLE Workflow、MicroPython WebREPL 连接板子。
 
 **范围（第一版）**
@@ -40,17 +40,17 @@ Nov 21, 2026 · @River
 
 **部署形态**
 
-- **手机（第一步）**：后端在 Termux，前端为 APK（可后台运行）。手机 Chrome 网页不是支持的形态（预检中 Pixel 10 Pro 的 Chrome 无法连接 USB 串口）；共用的网页代码在手机 Chrome 上即使能用也只算附带，不做测试。
+- **手机（第一步）**：后端在 Linux 终端的 Debian 虚拟机里，前端为 APK（可后台运行）。手机 Chrome 网页不是支持的形态（预检中 Pixel 10 Pro 的 Chrome 无法连接 USB 串口）；共用的网页代码在手机 Chrome 上即使能用也只算附带，不做测试。
 - **手机（未来）**：后端在 APK 内置的 Linux 沙盒中，前后端同属一个 App。
 - **电脑**：后端在本机，前端为桌面 Chrome 网页；也是主要的调试环境。
 
 ## 后端
 
-后端是一个 Python 服务（下称“Python 壳”），用 Claude Agent SDK 控制本机的 `claude` CLI。手机上跑在 Termux 里，电脑上直接跑在本机，同一份代码。
+后端是一个 Python 服务（下称“Python 壳”），用 Claude Agent SDK 控制本机的 `claude` CLI。手机上跑在 Linux 终端的 Debian 虚拟机里，电脑上直接跑在本机，同一份代码。
 
 **组件**
 
-- **Claude Code CLI**：agent 本体。Termux 上走兼容方案安装，设 `DISABLE_AUTOUPDATER=1` 锁定版本；升级由前端触发，切到已验证版本。SDK 用 `cli_path` 指向这个可用的 `claude`。
+- **Claude Code CLI**：agent 本体，由用户自行安装（Linux 终端的虚拟机是普通的 arm64 Debian，官方安装方式即可），安装脚本不负责（主人决定，2026-12-04）。后端运行它时设 `DISABLE_AUTOUPDATER=1`。SDK 用 `cli_path` 指向这个可用的 `claude`。
 - **Python 壳**：会话管理（创建、恢复、中断；启动时按项目类型注入 `src/prompts/` 中的系统提示）、权限（见「权限」）、MCP 工具定义、镜像维护、串口环形缓冲区、git 与库管理调度、登录流程、WebSocket 服务。
 - **本地 git**：每个项目一个目录，是 git 仓库；Claude Code 的 cwd 指向它，agent 与界面的一切编辑都发生在这里。
 - **镜像**：板上文件的可信副本，存放在后端数据目录内（按项目，不在任何仓库里），对用户隐藏。见「文件工作流」。
@@ -236,7 +236,7 @@ REPL 串口的读写两种类型完全相同；唯一差别是数据串口通常
 **运行形态**
 
 - **浏览器模式**（电脑 Chrome）：网页自己连 WebSocket，硬件用 Web Serial 和 File System Access。电脑端必备。Android 上只测试 APK 模式，手机 Chrome 不做测试。
-- **APK 模式**：原生外壳 + WebView 加载同一份网页（可用 Capacitor 搭建）。WebSocket 连接与 USB 由原生前台服务持有，WebView 通过 JS bridge 与服务通信；切到后台不影响 agent。串口用 usb-serial-for-android（在 Android 上提供与 Web Serial 同形的 `navigator.serial` shim），MSC 用 SAF。
+- **APK 模式**：原生外壳（自建，Java）+ WebView 加载后端提供的同一份网页。WebSocket 与浏览器一样留在网页里；原生部分只做网页做不到的事：USB 串口（usb-serial-for-android，在网页里提供与 Web Serial 同形的 `navigator.serial` shim）、CIRCUITPY 盘（SAF，在网页里提供与 File System Access 同形的目录选择与句柄 shim）、连着板子时的前台服务（让 App 与网页在后台继续运行）、后台时的对话通知（启动器角标）。（主人决定，2026-12-04：WebSocket 不移到原生服务。）
 - **虚拟板子**：虚拟的 Raspberry Pi Pico（rp2040js 模拟器运行 MicroPython / CircuitPython 固件），与真实板子地位相同：经同一条串口路径当作板子使用（识别、绑定、同步、控制台、绘图）。在项目之外建立与管理（见「项目工作流 / 虚拟板子」），文件与机器 ID 保存在前端，固件运行中写入的文件也随即保存，刷新页面不会丢失。同一时刻只连接一块板子。没有 MSC、数据串口与真实引脚。硬件相关的自动化测试也跑在虚拟板子上。详见 additional\_specs.md D36、D52。
 
 前端打开串口时使用统一的安全 DTR / RTS 设置（不触发复位），与项目类型无关，也不对 agent 开放。
@@ -406,8 +406,8 @@ REPL 串口的读写两种类型完全相同；唯一差别是数据串口通常
 
 **目标手机：Pixel 10 Pro**
 
-- 支持 OTG 主机模式；Termux 里跑 Claude Code 已有实例。
-- **串口预检结果**（Pixel 7 上曾遇到串口封闭）：Chrome 的 Web Serial 连不上 USB 串口；Serial USB Terminal（Kai Morich，基于 usb-serial-for-android）的原生通道可用，因此手机上只走 APK 的原生通道。后端不碰 USB，`termux-usb` 不在考虑范围内。
+- 支持 OTG 主机模式；后端在系统自带的 Linux 终端里运行。
+- **串口预检结果**（Pixel 7 上曾遇到串口封闭）：Chrome 的 Web Serial 连不上 USB 串口；Serial USB Terminal（Kai Morich，基于 usb-serial-for-android）的原生通道可用，因此手机上只走 APK 的原生通道。后端不碰 USB（Linux 终端的 USB 直通也不用）。
 - 高级保护的 USB 保护开启时，锁屏期间新连接被阻止；板子硬复位引起的重枚举会连不回来。agent 运行期间保持解锁，或关闭该项。
 
 ## 库管理与 Git 备份
@@ -429,24 +429,24 @@ REPL 串口的读写两种类型完全相同；唯一差别是数据串口通常
 
 ## 安装、登录与运行
 
-第一步：用户在 Termux 里只执行一行命令，之后的登录、启停、升级都在前端完成。
+第一步：用户在 Pixel 的 Linux 终端里执行一行命令安装，之后手动启动后端；登录在前端完成。（主人决定，2026-12-04：后端从 Termux 改到 Linux 终端；安装脚本不安装 Claude Code；后端保持简单，接受手动启动。）
 
-**一行安装**：`curl -fsSL https://…/install.sh | bash`
+**一行安装**：`curl -fsSL https://raw.githubusercontent.com/urfdvw/boady/main/install.sh | bash`
 
-1. `pkg install` python、git、gh、openssh，并克隆 boady 仓库（公开）
-2. 安装并锁定 Claude Code（兼容方案，`DISABLE_AUTOUPDATER=1`）
-3. pip 安装 claude-agent-sdk、circup、mpremote 与后端依赖；之后由 run.py 启动
-4. 在 `termux.properties` 写入 `allow-external-apps=true`，供 APK 用 RUN\_COMMAND 启停后端
-5. 生成配对 token 并显示配对码 / 二维码
-6. 启动后端并 `termux-wake-lock`
+1. 安装系统依赖（Debian：`apt` 装 python3、python3-venv、git、gh、qrencode；macOS 只检查），并克隆 boady 仓库（公开）到 `~/boady`；已克隆则更新
+2. 检查 Claude Code：找不到 `claude` 只提示安装方式，不替用户安装
+3. 在 `~/boady/.venv` 中 pip 安装后端依赖；之后由 run.py 启动
+4. 生成配对 token，显示配对码与打开链接（装有 qrencode 时另显示二维码），并打印启动命令
 
-脚本办不到的：安装 Termux 与 APK；关闭 Termux 电池优化（前端跳转到系统设置页引导）。电脑上是等价的一行安装脚本。
+启动：在终端里运行 `~/boady/.venv/bin/python ~/boady/run.py`，停止用 Ctrl-C；不做开机自启，也不从前端启停。升级：再运行一次安装脚本（拉取代码、更新依赖），然后重启后端。
 
-**Termux 版本**：Termux 有持续更新的 Google Play 版（termux-play-store，支持 16KB 页、内置 termux-usb）和 F-Droid / GitHub 版。社区的 Claude Code 安装方案只在 F-Droid / GitHub 版上验证过；Play 版改了程序执行方式，Claude Code 与 RUN\_COMMAND 在其上是否可用需实测。
+脚本办不到的：安装 APK；在第一次出现的端口转发通知中允许 8765 端口（Linux 终端为每个新监听的端口询问一次，之后记住）；Linux 终端的电池设置改为“不受限制”（前端引导）。
+
+**Linux 终端的运行方式**（已查 AOSP 源码）：虚拟机运行在终端 App 的前台服务里，切到后台继续运行；在最近任务里划掉终端 App 会关闭虚拟机。终端把虚拟机内 `127.0.0.1` 上的端口转发到 Android 的 localhost，后端照旧只绑定 127.0.0.1。APK 无法启动虚拟机或后端：后端未运行时，APK 提示用户打开终端 App 并手动启动后端。
 
 **Claude 登录（前端完成）**：App 第一次启动时必须完成，未完成不进入连接界面（主人决定，2026-12-03）。
 
-后端在 pty 中运行 `claude setup-token`，把授权链接推给前端；用户在浏览器中授权后，把授权码贴回前端，后端写回 pty。长期 token 保存为 600 权限文件，启动时以 `CLAUDE_CODE_OAUTH_TOKEN` 传入，绕开 Termux 上 `/login` 约 24 小时失效的问题。
+后端在 pty 中运行 `claude setup-token`，把授权链接推给前端；用户在浏览器中授权后，把授权码贴回前端，后端写回 pty。长期 token 保存为 600 权限文件，启动时以 `CLAUDE_CODE_OAUTH_TOKEN` 传入，长期有效（最初是为绕开 Termux 上 `/login` 约 24 小时失效的问题；改用 Linux 终端后仍保留这条路）。
 
 **GitHub 登录（前端完成）**
 
@@ -454,15 +454,15 @@ REPL 串口的读写两种类型完全相同；唯一差别是数据串口通常
 
 **运行与保活**
 
-- Termux 保活是前提：wake lock + 关闭电池优化，部分 ROM 需单独白名单。
-- APK 模式：打开时用 RUN\_COMMAND 拉起后端；USB 连接期间开前台服务。
+- 手机上的保活：终端 App 保持打开（不要在最近任务里划掉），电池设置为“不受限制”。
+- APK 模式：后端未运行时引导用户打开终端 App；USB 连接期间开前台服务。
 - 前端能识别“后端未启动”“未登录”“Claude Code 无法启动”三种状态并给出对应引导。
 
 ## 安全
 
 手机上任何 App 都能连接 127.0.0.1 的端口，而后端持有 Claude 订阅与 GitHub 写权限，所以 WebSocket 必须配对后才能使用。
 
-- **配对 token**：安装时生成随机 token（至少 128 位），前端首次连接时输入配对码或扫码；APK 用 RUN\_COMMAND 启动后端时可直接读取，自动配对。每次连接必须携带，前端可在设置中重置。
+- **配对 token**：安装时生成随机 token（至少 128 位），前端首次连接时输入配对码或扫码；APK 读不到虚拟机里的 token，首次使用时粘贴配对码（或打开安装脚本打印的链接），之后记住。每次连接必须携带，前端可在设置中重置。
 - **监听范围**：只绑定 localhost，电脑上同样如此。
 - **凭据**：Claude 长期 token 与 gh 凭据保存在后端，文件权限 600，从不发送给前端。
 - **订阅边界**：订阅登录只用于运行 Claude Code 本体，供用户本人使用；不把 token 交给其他 agent 框架，也不以产品形式向他人提供订阅登录。
@@ -470,26 +470,24 @@ REPL 串口的读写两种类型完全相同；唯一差别是数据串口通常
 
 ## 约束、风险与待定事项
 
-最大的风险是目标手机上串口是否可用，以及 Claude Code 在 Termux 上没有官方支持；两者都应在开工前实测。
+最大的风险是目标手机上串口是否可用，以及 Linux 终端的虚拟机在后台能否持续运行；两者都需实测。
 
 | 风险 | 影响 | 应对 |
 | --- | --- | --- |
 | Pixel 10 Pro 串口（Pixel 7 曾封闭） | 整个方案在该手机上不成立 | 已预检：Web Serial 不可用，原生通道可用；手机只用 APK |
-| Claude Code 无 Android 版本，靠兼容方案运行 | 更新后可能起不来 | 锁定版本，升级经验证后由前端触发；备选 proot Ubuntu |
-| Termux Play 版兼容性 | Claude Code 或 RUN\_COMMAND 不可用 | 实测；必要时指定 F-Droid / GitHub 版 |
-| Termux 被系统杀掉 | agent 中断 | wake lock、电池优化引导、前端检测并用 RUN\_COMMAND 重启 |
+| Linux 终端的虚拟机被关闭或被系统杀掉 | agent 中断 | 终端 App 保持打开、电池“不受限制”；APK 检测后端离线，提示打开终端并手动启动后端 |
+| 端口转发未允许 | APK 连不上后端 | APK 离线页说明要在终端的通知或设置中允许 8765 端口 |
 | USB 保护（高级保护） | 锁屏时板子重枚举后连不回 | agent 运行时保持解锁或关闭该项 |
 | 串口 raw REPL 写文件不稳 | 同步失败或文件损坏 | 分块 + 校验 + 重试，写后回读哈希 |
-| `setup-token` 在 Termux 上的 OAuth 兼容性 | 无法登录 | 尽早验证；备选在 pty 中跑 `/login` |
+| `setup-token` 在 Linux 终端里的 OAuth 流程 | 无法登录 | 尽早验证；备选粘贴长期 token |
 
 **待定**
 
 - [x] Pixel 10 Pro 串口实测：Web Serial 不可用，原生通道可用（见 additional\_specs.md）
-- [ ] Termux 中 `claude setup-token` 实测（`/login` 已确认可登录）——需主人
-- [ ] Termux Play 版上 Claude Code 与 RUN\_COMMAND 实测——需主人，预检阶段
+- [ ] Linux 终端中 Claude Code 运行、`claude setup-token` 登录、端口转发与后台运行实测——需主人
 - [ ] 各标签内部的布局与交互：已有初稿，主人试用后补充——需主人
 - [x] Bash 白名单还是全部封装为工具：Bash 只运行 git，装库用 MCP 工具（D30、D50）
-- [ ] APK 是否用 Capacitor，还是自建原生外壳 + WebView
+- [x] APK 是否用 Capacitor，还是自建原生外壳 + WebView：自建（Java + androidx.webkit），网页由后端提供而非打包进 APK（D65）
 
 ## 工具本身的项目：boady
 
@@ -504,7 +502,7 @@ boady/
 ├── Specs/
 │   ├── specs.md            # 唯一事实来源，即本 spec
 │   ├── additional_specs.md # 开发过程中做出的技术或设计决定（如 plan review、prompt 中的决定）
-│   └── handoff_*.md        # 尚未实施的 spec 修改的实施交接（实施完成后删除或标注完成）
+│   └── handoff_*.md        # 尚未实施的 spec 修改的实施交接（实施完成后删除；目前没有）
 ├── src/                    # 源代码
 │   ├── android/            # APK 原生外壳
 │   ├── web/                # React 前端
@@ -544,14 +542,14 @@ boady/
 
 | 阶段 | 内容 | 验收 | 环境 |
 | --- | --- | --- | --- |
-| 预检阶段（需主人） | Pixel 10 Pro 串口三项实测；Termux 中 Claude Code 能运行、`setup-token` 能登录 | 三项结果记入 additional\_specs.md；任一失败则暂停并报告 | 手机 + 板子 |
+| 预检阶段（需主人） | Pixel 10 Pro 串口三项实测；Claude Code 能运行、`setup-token` 能登录（当时在 Termux 中做；2026-12-04 改用 Linux 终端后需重测） | 三项结果记入 additional\_specs.md；任一失败则暂停并报告 | 手机 + 板子 |
 | 第一阶段：后端与对话 | 仓库骨架、run.py、Python 壳（Agent SDK 会话、系统提示注入、审批）、WebSocket 协议与配对、项目表与 session id 持久化、引导页（新建 / 克隆 / 选择 / 删除）、网页前端的对话、文件、版本、设置标签与分屏规则、中英双语 | 电脑浏览器中新建项目、对话、审批、查看 diff、手动 commit；重启后端后会话仍能恢复 | 电脑，无硬件 |
 | 第二阶段：CircuitPython | 六个 MCP 工具与串口环形缓冲区、Web Serial（REPL 与数据串口）、设备事件与 UID 探测、板子绑定、前端的 CircuitPython 数据逻辑（FSA 的 MSC 与串口 raw REPL 两条通道、运行时写权限切换）、双向同步、绘图、circup、库与设备标签 | agent 修改 code.py、触发同步、读取 Traceback 并自行修复的闭环跑通；重新连接同一块板子时自动回到对应项目与会话 | 电脑 Chrome + CircuitPython 板 |
 | 第三阶段：MicroPython | 前端的 MicroPython 文件读写逻辑（只有串口 raw REPL）、`machine.unique_id()` 与 ID 文件、后端 `mpremote mip` 写入镜像、MicroPython 的系统提示与项目模板 | 同第二阶段的闭环，在 MicroPython 板上跑通 | 电脑 Chrome + MicroPython 板 |
-| 第四阶段：Termux | 一行安装脚本、前端内的 Claude 与 GitHub 登录、保活引导 | 与第五阶段合并验收 | 手机 + 板子 |
-| 第五阶段：APK | 原生外壳 + WebView、前台服务、串口 shim、RUN\_COMMAND 启停、对话角标 | 第四、五阶段合并验收，同时测试 APK 前端与 Termux 后端：在 Pixel 10 Pro 上从零安装，用 APK 跑通第二阶段的闭环；切到后台后 agent 仍能完成同步与测试 | 手机 + 板子 |
+| 第四阶段：手机后端（Linux 终端） | 一行安装脚本、前端内的 Claude 与 GitHub 登录、保活引导 | 与第五阶段合并验收 | 手机 + 板子 |
+| 第五阶段：APK | 原生外壳 + WebView、前台服务、串口 shim、后端离线时引导打开终端、对话角标 | 第四、五阶段合并验收，同时测试 APK 前端与 Linux 终端中的后端：在 Pixel 10 Pro 上从零安装，用 APK 跑通第二阶段的闭环；切到后台后 agent 仍能完成同步与测试 | 手机 + 板子 |
 
-文件工作流、权限、项目工作流三项重设计（2026-11-29 至 2026-12-02）按 `Specs/handoff_files_and_permissions.md` 与 `Specs/handoff_project_workflow.md` 实施，已于 2026-12-03 完成（实施中的决定见 `additional_specs.md` D53–D61）。
+文件工作流、权限、项目工作流三项重设计（2026-11-29 至 2026-12-02）已于 2026-12-03 实施完成（实施中的决定见 `additional_specs.md` D49–D61；两份实施交接文件随之删除，见 git 历史）。
 
 未来路线的各项（集成 Linux、BLE 与 WiFi 连接）不在本次范围内。
 
