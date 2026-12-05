@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -47,8 +47,11 @@ class ProjectTable:
     def load(self) -> None:
         data = read_json(self.file, {"projects": []})
         self._projects = {}
+        known = {f.name for f in fields(Project)}
         for raw in data.get("projects", []):
-            p = Project(**raw)
+            # A table written by an older boady may carry fields this version dropped
+            # (e.g. "board", removed with D51/D52): ignore them instead of failing to start.
+            p = Project(**{k: v for k, v in raw.items() if k in known})
             self._projects[p.id] = p
 
     def save(self) -> None:

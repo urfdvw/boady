@@ -152,6 +152,22 @@ def test_project_table_persistence(tmp_path):
     assert oct(f.stat().st_mode & 0o777) == "0o600"
 
 
+def test_project_table_loads_a_table_from_an_older_version(tmp_path):
+    """A projects.json written before D51/D52 still has "board"; the backend must start."""
+    f = tmp_path / "projects.json"
+    f.write_text(json.dumps({"projects": [{
+        "id": "abc123", "name": "old", "dir": str(tmp_path / "old"), "type": "micropython",
+        "session_id": "s-1", "board_uid": "E66", "board": "rp2040js", "mpy_version": 6,
+        "created_at": 1.0, "last_opened": 2.0,
+    }]}))
+    t = ProjectTable(f)
+    p = t.get("abc123")
+    assert p.name == "old" and p.session_id == "s-1" and p.board_uid == "E66" and p.mpy_version == 6
+    assert p.permission_level == "write_protect" and p.initial_sync_pending is False  # new fields: defaults
+    t.update(p.id, last_opened=3.0)  # saving drops the stale key
+    assert "board" not in json.loads(f.read_text())["projects"][0]
+
+
 def test_delete_dir_guard(tmp_path):
     with pytest.raises(projects.ProjectError):
         projects.delete_dir(tmp_path / "projects", tmp_path / "elsewhere")
