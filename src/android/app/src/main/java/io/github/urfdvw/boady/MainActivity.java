@@ -15,7 +15,12 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.graphics.Insets;
+import android.view.WindowInsets;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
+import android.widget.FrameLayout;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -39,6 +44,8 @@ public final class MainActivity extends Activity {
     private static final String OFFLINE = "file:///android_asset/offline.html";
     private static final String CHAT_CHANNEL = "chat";
 
+    private static final int REQUEST_FILE = 4712;
+    private ValueCallback<Uri[]> fileCallback;
     private WebView web;
     private Bridge bridge;
     private SerialHub serial;
@@ -50,7 +57,17 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         web = new WebView(this);
-        setContentView(web);
+        FrameLayout root = new FrameLayout(this);
+        root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        // Android 16 draws the app edge to edge: keep the page clear of the bars, cutout and keyboard
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            Insets ime = insets.getInsets(WindowInsets.Type.ime());
+            int[] p = Edges.padding(new int[] {bars.left, bars.top, bars.right, bars.bottom}, new int[] {ime.left, ime.top, ime.right, ime.bottom});
+            v.setPadding(p[0], p[1], p[2], p[3]);
+            return WindowInsets.CONSUMED;
+        });
+        setContentView(root);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -58,6 +75,9 @@ public final class MainActivity extends Activity {
         // the page keeps working for the board while boady is in the background
         web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         web.setWebViewClient(new Client());
+        // without a WebChromeClient, confirm() returns false and prompt() null at once, and
+        // <input type="file"> never opens (review: P1, P2)
+        web.setWebChromeClient(new Chrome());
 
         bridge = new Bridge();
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
@@ -88,6 +108,11 @@ public final class MainActivity extends Activity {
         // Back never closes the page (that would drop the board connection): it goes home.
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> moveTaskToBack(true));
         web.loadUrl(HOME);
+    }
+
+    /** Tests only. */
+    WebView webView() {
+        return web;
     }
 
     @Override
@@ -122,6 +147,10 @@ public final class MainActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request == Saf.REQUEST_PICK) saf.onPicked(result, data);
+        if (request == REQUEST_FILE && fileCallback != null) {
+            fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+            fileCallback = null;
+        }
     }
 
     /** The launcher dot: a notification when a turn ends or an approval waits while boady is in the background. */
@@ -146,6 +175,22 @@ public final class MainActivity extends Activity {
         try {
             startActivity(i);
         } catch (ActivityNotFoundException ignored) {
+        }
+    }
+
+    /** Page dialogs (alert, confirm, prompt: the default ones) and file inputs (the system picker). */
+    private final class Chrome extends WebChromeClient {
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null); // an older request is cancelled
+            fileCallback = callback;
+            try {
+                startActivityForResult(params.createIntent(), REQUEST_FILE);
+            } catch (ActivityNotFoundException e) {
+                fileCallback = null;
+                return false; // the WebView cancels the request
+            }
+            return true;
         }
     }
 
