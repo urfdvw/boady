@@ -27,8 +27,31 @@ export class PortConn implements SerialLink {
   private writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
   private loop: Promise<void> | null = null;
   closed = false;
-  onData: (b: Uint8Array) => void = () => {};
-  onLost: () => void = () => {};
+  // The read loop starts inside open(), before the caller has set its handlers: whatever
+  // arrives (a banner) or happens (the board unplugged) until then is kept for them
+  // (review 2026-12-05, P2: DeviceManager sets them only after open and the role probe).
+  private early: Uint8Array[] = [];
+  private lostEarly = false;
+  private dataFn: ((b: Uint8Array) => void) | null = null;
+  private lostFn: (() => void) | null = null;
+
+  get onData(): (b: Uint8Array) => void {
+    return this.dataFn ?? (() => {});
+  }
+  set onData(fn: (b: Uint8Array) => void) {
+    this.dataFn = fn;
+    for (const b of this.early.splice(0)) fn(b);
+  }
+  get onLost(): () => void {
+    return this.lostFn ?? (() => {});
+  }
+  set onLost(fn: () => void) {
+    this.lostFn = fn;
+    if (this.lostEarly) {
+      this.lostEarly = false;
+      fn();
+    }
+  }
 
   constructor(public port: SerialPort) {}
 
@@ -55,7 +78,9 @@ export class PortConn implements SerialLink {
         for (;;) {
           const { value, done } = await this.reader.read();
           if (done) break;
-          if (value?.length) this.onData(value);
+          if (!value?.length) continue;
+          if (this.dataFn) this.dataFn(value);
+          else this.early.push(value);
         }
       } catch {
         break; // device lost
@@ -66,7 +91,8 @@ export class PortConn implements SerialLink {
     }
     if (!this.closed) {
       this.closed = true;
-      this.onLost();
+      if (this.lostFn) this.lostFn();
+      else this.lostEarly = true;
     }
   }
 

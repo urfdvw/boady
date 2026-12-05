@@ -275,3 +275,44 @@ describe("CIRCUITPY drive through SAF (msc.ts on the shim)", () => {
     expect(rehydrateSaf(browserHandle)).toBe(browserHandle); // desktop handles pass through
   });
 });
+
+describe("connecting through DeviceManager, in the order it really uses (review 2026-12-05, P2)", () => {
+  async function connectWith(early: { event: string; fields: object }[]) {
+    const n = new FakeNative();
+    n.ports = n.ports.slice(0, 1); // one port: no role probe
+    const orig = n.postMessage.bind(n);
+    n.postMessage = (raw) => {
+      const m = JSON.parse(raw);
+      if (m.op === "serial.open") for (const e of early) n.emit(e.event, { port: n.ports[0].port, ...e.fields });
+      orig(raw);
+    };
+    const serial = new AndroidSerial(new NativeBridge(n));
+    const prev = Object.getOwnPropertyDescriptor(navigator, "serial");
+    Object.defineProperty(navigator, "serial", { value: serial, configurable: true });
+    try {
+      const { DeviceManager } = await import("../hw/device");
+      const dm = new DeviceManager();
+      const sent: any[] = [];
+      dm.bind({ send: (m) => sent.push(m), state: () => null });
+      await dm.autoConnect();
+      await new Promise((r) => setTimeout(r, 60)); // serial data goes to the backend in 30 ms batches
+      return { dm, sent };
+    } finally {
+      if (prev) Object.defineProperty(navigator, "serial", prev);
+      else delete (navigator as any).serial;
+    }
+  }
+
+  it("the first chunk (a banner arriving while the port opens) reaches the backend", async () => {
+    const { dm, sent } = await connectWith([{ event: "serial.data", fields: { b64: toBase64(utf8("Adafruit CircuitPython\r\n")) } }]);
+    expect(dm.attached).toBe(true);
+    const data = sent.filter((m) => m.type === "serial.data").map((m) => fromUtf8(fromBase64(m.b64))).join("");
+    expect(data).toBe("Adafruit CircuitPython\r\n");
+  });
+
+  it("a board lost while its port opens is not announced as attached", async () => {
+    const { dm, sent } = await connectWith([{ event: "serial.lost", fields: { error: "unplugged" } }]);
+    expect(dm.attached).toBe(false);
+    expect(sent.some((m) => m.type === "device.attached")).toBe(false);
+  });
+});

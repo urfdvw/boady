@@ -299,15 +299,21 @@ export class DeviceManager implements Hardware {
       }
       if (!conns.length) return;
       const [repl, data] = conns.length > 1 ? await this.probeRoles(conns) : [conns[0], undefined];
+      if (conns.some((c) => c.closed)) {
+        // lost while opening or probing: never announced, nothing to detach (review 2026-12-05)
+        for (const c of conns) await c.close();
+        return;
+      }
       this.conns = { repl, ...(data ? { data } : {}) };
+      this.error = null;
+      this.announce();
+      // after the announcement: data kept since open (a banner) goes to the backend now
       for (const name of ["repl", "data"] as PortName[]) {
         const c = this.conns[name];
         if (!c) continue;
         c.onData = (b) => this.onData(name, b);
         c.onLost = () => this.disconnect();
       }
-      this.error = null;
-      this.announce();
     } finally {
       this.connecting = false;
       this.bump();
