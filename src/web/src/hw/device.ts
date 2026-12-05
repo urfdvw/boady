@@ -392,9 +392,14 @@ export class DeviceManager implements Hardware {
     this.history.repl.push(b);
   }
 
-  /** Serialise everything that writes to the REPL port. */
-  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.mutex.then(fn, fn);
+  /** Serialise everything that writes to the REPL port. With ``signal``: work cancelled
+   *  while it waited for its turn never runs (review 2026-12-05 #2, P2). */
+  private exclusive<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const go = () => {
+      if (signal?.aborted) throw new Error("cancelled");
+      return fn();
+    };
+    const run = this.mutex.then(go, go);
     this.mutex = run.catch(() => {});
     return run;
   }
@@ -508,7 +513,7 @@ export class DeviceManager implements Hardware {
       case "serial.write": {
         const c = this.port(params.port === "data" ? "data" : "repl");
         if (params.port !== "data" && this.busy) throw new Error("A file sync is running on the REPL port; try again when it finishes.");
-        await this.exclusive(() => c.write(utf8(String(params.data ?? ""))));
+        await this.exclusive(() => c.write(utf8(String(params.data ?? ""))), signal);
         return {};
       }
       case "fs.read_all":

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Connection, Hardware } from "./adapters/types";
 import { Backend } from "./backend";
+import { fromUtf8 } from "./hw/bytes";
+import { DeviceManager } from "./hw/device";
 
 class FakeConn implements Connection {
   sent: any[] = [];
@@ -208,5 +210,42 @@ describe("files changed on disk (D49)", () => {
     off();
     conn.onMessage({ type: "files.changed", project: "pA", paths: ["src/other.py"] });
     expect(got).toEqual([[["src/code.py"], "pA"]]);
+  });
+});
+
+describe("hardware requests on a real DeviceManager (review 2026-12-05 #2, P2)", () => {
+  it("a serial write cancelled while it waits for the port is never written", async () => {
+    const conn = new FakeConn();
+    const dm = new DeviceManager();
+    const b = new Backend(conn, dm, "token");
+    dm.bind({ send: (m) => conn.send(m), state: () => b.state });
+    b.start();
+    conn.onMessage({ type: "hello.ok" });
+    const written: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    (dm as any).conns = {
+      repl: {
+        info: {},
+        port: null,
+        onData: () => {},
+        onLost: () => {},
+        async write(d: Uint8Array) {
+          written.push(fromUtf8(d));
+          if (written.length === 1) await held; // the first write takes its time
+        },
+        close: async () => {},
+      },
+    };
+    conn.onMessage({ type: "hw.request", id: "w1", op: "serial.write", params: { port: "repl", data: "first" } });
+    conn.onMessage({ type: "hw.request", id: "w2", op: "serial.write", params: { port: "repl", data: "second" } });
+    await new Promise((r) => setTimeout(r, 0));
+    conn.onMessage({ type: "hw.cancel", ids: ["w2"] }); // Stop, while the second one waits
+    release();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(written).toEqual(["first"]);
+    const replies = conn.sent.filter((m) => m.type === "hw.response");
+    expect(replies).toContainEqual({ type: "hw.response", id: "w1", ok: true, result: {} });
+    expect(replies).toContainEqual({ type: "hw.response", id: "w2", ok: false, error: "cancelled" });
   });
 });
