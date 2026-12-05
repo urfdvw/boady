@@ -34,7 +34,16 @@ export class AndroidSerialPort extends EventTarget {
 
   async open(opts: { baudRate: number }): Promise<void> {
     if (this.readable) throw Object.assign(new Error("The port is already open."), { name: "InvalidStateError" });
-    // listen before opening: the board may answer at once
+    // The stream and the listeners exist before the native open: its reader starts before
+    // it answers, and data or a loss arriving meanwhile is queued in the stream, not dropped.
+    const readable = new ReadableStream<Uint8Array>({
+      start: (c) => {
+        this.ctrl = c;
+      },
+      cancel: () => {
+        this.ctrl = null;
+      },
+    });
     this.off.push(
       this.b.on("serial.data", (ev) => {
         if (ev.port === this.id) this.ctrl?.enqueue(fromBase64(ev.b64));
@@ -49,14 +58,7 @@ export class AndroidSerialPort extends EventTarget {
       this.detach();
       throw e;
     }
-    this.readable = new ReadableStream<Uint8Array>({
-      start: (c) => {
-        this.ctrl = c;
-      },
-      cancel: () => {
-        this.ctrl = null;
-      },
-    });
+    this.readable = readable;
     this.writable = new WritableStream<Uint8Array>({
       write: (chunk) => this.b.call("serial.write", { port: this.id, b64: toBase64(chunk) }),
     });

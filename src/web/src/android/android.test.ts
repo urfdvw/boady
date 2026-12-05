@@ -151,6 +151,39 @@ describe("navigator.serial shim", () => {
     expect(n.open.size).toBe(0);
   });
 
+  it("keeps data and a loss that arrive while the port is opening (review: P2, serial shim)", async () => {
+    // the native side starts its reader before it answers serial.open
+    const n = new FakeNative();
+    const orig = n.postMessage.bind(n);
+    let early: { event: string; fields: object }[] = [];
+    n.postMessage = (raw) => {
+      const m = JSON.parse(raw);
+      if (m.op === "serial.open") for (const e of early) n.emit(e.event, e.fields);
+      orig(raw);
+    };
+    const serial = new AndroidSerial(new NativeBridge(n));
+    const [repl] = await serial.getPorts();
+
+    early = [{ event: "serial.data", fields: { port: repl.id, b64: toBase64(utf8("banner\r\n")) } }];
+    const conn = new PortConn(repl as unknown as SerialPort);
+    let got = "";
+    conn.onData = (b) => (got += fromUtf8(b));
+    await conn.open();
+    await tick();
+    expect(got).toBe("banner\r\n");
+    await conn.close();
+
+    early = [{ event: "serial.lost", fields: { port: repl.id, error: "unplugged" } }];
+    const conn2 = new PortConn(repl as unknown as SerialPort);
+    let lost = false;
+    conn2.onLost = () => (lost = true);
+    await conn2.open();
+    await tick();
+    await tick();
+    expect(lost).toBe(true);
+    expect(conn2.closed).toBe(true);
+  });
+
   it("a lost port ends the read loop like an unplugged Web Serial port", async () => {
     const n = new FakeNative();
     const serial = new AndroidSerial(new NativeBridge(n));
