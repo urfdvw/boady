@@ -55,6 +55,13 @@ export class PortConn implements SerialLink {
 
   constructor(public port: SerialPort) {}
 
+  /** A temporary handler is done (the role probe): what it got (``seen``) and whatever comes
+   *  next are kept, in order, for the next handler (review 2026-12-05 #2, P2). */
+  handBack(seen: Uint8Array[]): void {
+    this.dataFn = null;
+    this.early = [...seen, ...this.early];
+  }
+
   get info(): { vid?: number; pid?: number } {
     const i = this.port.getInfo();
     return { vid: i.usbVendorId, pid: i.usbProductId };

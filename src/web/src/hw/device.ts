@@ -320,14 +320,23 @@ export class DeviceManager implements Hardware {
     }
   }
 
-  /** Two ports from one board: the one answering Ctrl-C / Enter like a REPL is the console. */
+  /** Two ports from one board: the one answering Ctrl-C / Enter like a REPL is the console.
+   *  What the ports sent (from their opening on) is handed back to them, for the console. */
   private async probeRoles(conns: PortConn[]): Promise<[PortConn, PortConn]> {
     const seen = conns.map(() => "");
-    conns.forEach((c, i) => (c.onData = (b) => (seen[i] += fromUtf8(b))));
+    const got: Uint8Array[][] = conns.map(() => []);
+    conns.forEach(
+      (c, i) =>
+        (c.onData = (b) => {
+          got[i].push(b);
+          seen[i] += fromUtf8(b);
+        }),
+    );
     for (const c of conns) await c.write(utf8("\r\x03")).catch(() => {});
     await sleep(300);
     for (const c of conns) await c.write(utf8("\r")).catch(() => {});
     await sleep(1200);
+    conns.forEach((c, i) => c.handBack(got[i]));
     const scores = seen.map(replScore);
     const replIdx = scores[1] > scores[0] ? 1 : 0;
     return [conns[replIdx], conns[1 - replIdx]];

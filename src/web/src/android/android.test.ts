@@ -316,3 +316,38 @@ describe("connecting through DeviceManager, in the order it really uses (review 
     expect(sent.some((m) => m.type === "device.attached")).toBe(false);
   });
 });
+
+describe("two ports: what arrives while they open and while their roles are probed is kept (review 2026-12-05 #2, P2)", () => {
+  it("each port's data reaches the backend in order, under the role found", async () => {
+    const n = new FakeNative(); // two ports; the second is the REPL
+    const [first, second] = n.ports.map((p) => p.port);
+    const orig = n.postMessage.bind(n);
+    n.postMessage = (raw) => {
+      const m = JSON.parse(raw);
+      orig(raw);
+      const say = (port: string, text: string) => n.emit("serial.data", { port, b64: toBase64(utf8(text)) });
+      if (m.op === "serial.open") say(m.args.port, m.args.port === second ? "Adafruit CircuitPython 9.2.1\r\n" : "data:1\n");
+      if (m.op === "serial.write" && m.args.port === second) say(second, "\r\n>>> ");
+    };
+    const serial = new AndroidSerial(new NativeBridge(n));
+    const prev = Object.getOwnPropertyDescriptor(navigator, "serial");
+    Object.defineProperty(navigator, "serial", { value: serial, configurable: true });
+    try {
+      const { DeviceManager } = await import("../hw/device");
+      const dm = new DeviceManager();
+      const sent: any[] = [];
+      dm.bind({ send: (m) => sent.push(m), state: () => null });
+      await dm.autoConnect();
+      n.emit("serial.data", { port: first, b64: toBase64(utf8("data:2\n")) }); // after the probe
+      await new Promise((r) => setTimeout(r, 60)); // serial data goes to the backend in 30 ms batches
+      expect((dm.conns.repl as PortConn).port).toBe(await serial.getPorts().then((p) => p[1]));
+      const out = (port: string) => sent.filter((m) => m.type === "serial.data" && m.port === port).map((m) => fromUtf8(fromBase64(m.b64))).join("");
+      expect(out("repl")).toBe("Adafruit CircuitPython 9.2.1\r\n\r\n>>> \r\n>>> ");
+      expect(out("data")).toBe("data:1\ndata:2\n");
+      expect(sent.findIndex((m) => m.type === "device.attached")).toBeLessThan(sent.findIndex((m) => m.type === "serial.data"));
+    } finally {
+      if (prev) Object.defineProperty(navigator, "serial", prev);
+      else delete (navigator as any).serial;
+    }
+  });
+});
