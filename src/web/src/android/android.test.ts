@@ -87,9 +87,10 @@ class FakeNative implements NativeChannel {
       case "saf.mkdir":
         this.files.set(a.path, "dir");
         break;
-      case "saf.remove":
+      case "saf.remove": // like src/android SafTree.remove: never a folder with something in it
         if (!this.files.has(a.path)) error = `NotFoundError: ${a.path}`;
-        else for (const p of [...this.files.keys()]) if (p === a.path || p.startsWith(a.path + "/")) this.files.delete(p);
+        else if ([...this.files.keys()].some((p) => p.startsWith(a.path + "/"))) error = `InvalidModificationError: ${a.path} is a folder that is not empty`;
+        else this.files.delete(a.path);
         break;
       default:
         error = `unknown op ${m.op}`;
@@ -251,6 +252,12 @@ describe("CIRCUITPY drive through SAF (msc.ts on the shim)", () => {
     expect(n.files.has("lib/sub/b.py")).toBe(false);
     expect(n.files.has("lib/sub")).toBe(false); // emptied directory pruned
     await msc.removeFile(drive, "lib/never.py"); // already gone: not an error
+
+    // the mirror knew "data" as a file; on the drive it became a folder with a new file: kept
+    n.files.set("data", "dir");
+    n.files.set("data/new.txt", utf8("keep"));
+    await expect(msc.removeFile(drive, "data")).rejects.toMatchObject({ name: "InvalidModificationError" });
+    expect(n.files.has("data/new.txt")).toBe(true);
 
     n.granted = false;
     expect(await msc.hasPermission(drive, true)).toBe(false); // SAF cannot re-ask: pick again
