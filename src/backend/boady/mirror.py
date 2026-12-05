@@ -64,6 +64,18 @@ class Mirror:
         except FileNotFoundError:
             return None
 
+    def read_intact(self, rel: str) -> bytes | None:
+        """The stored copy of ``rel`` only if it still matches its recorded hash: what is
+        written over local files or kept as the board's content (review 2026-12-05 #3)."""
+        h = self.files().get(rel)
+        if h is None:
+            return None
+        try:
+            data = (self.blobs / h).read_bytes()
+        except OSError:
+            return None
+        return data if sync.sha256(data) == h else None
+
     def intact(self) -> dict[str, str]:
         """``files()`` without the entries whose stored copy is missing or no longer matches
         its hash: only these may be offered to the board as known (code review #56)."""
@@ -173,11 +185,12 @@ class Mirror:
         paths = [p for p in paths if not ignored(p)]
         files = self.files()
         board_b64 = {}
+        # every chosen copy is checked before any local file is touched
         for rel in paths:
             if rel in files:
-                data = self.read(rel)
+                data = self.read_intact(rel)
                 if data is None:
-                    raise ValueError(f"mirror_damaged: the stored copy of {rel!r} is missing; refresh from the board")
+                    raise ValueError(f"mirror_damaged: the stored copy of {rel!r} is missing or damaged; refresh from the board")
                 board_b64[rel] = base64.b64encode(data).decode()
         return sync.apply_paths(src, board_b64, sorted(set(paths)))
 

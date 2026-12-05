@@ -242,9 +242,9 @@ async def _refresh_mirror(ctx: ToolContext, root: Path, m: Mirror, still: Callab
             board[rel] = base64.b64decode(b64)
     for rel in res.get("same") or []:
         if isinstance(rel, str) and rel in known and rel not in board and not sync.excluded(rel):
-            data = m.read(rel)
-            if data is None:  # lost since: never mark a mirror complete without the file
-                raise ValueError(f"mirror_damaged: the stored copy of {rel!r} is missing; refresh again")
+            data = m.read_intact(rel)
+            if data is None:  # lost or damaged since: never mark a mirror complete without the file
+                raise ValueError(f"mirror_damaged: the stored copy of {rel!r} is missing or damaged; refresh again")
             board[rel] = data
     m.replace_all(board, ctx.bridge.device.uid)
     status = m.status(src)

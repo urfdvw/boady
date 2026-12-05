@@ -108,6 +108,22 @@ def test_discard_refuses_a_damaged_mirror(tmp_path):
         m.discard(src, ["code.py"])
 
 
+def test_discard_refuses_a_damaged_copy_before_writing_any_file(tmp_path):
+    """Review 2026-12-05 #3: a copy still there but with other content is never written
+    over a local file; nothing is written when one of the chosen copies is damaged."""
+    m, src = mirror(tmp_path)
+    m.replace_all({"a.py": b"board a", "code.py": b"board"}, "U")
+    (src / "a.py").write_bytes(b"mine a")
+    (src / "code.py").write_bytes(b"mine")
+    (m.blobs / m.files()["code.py"]).write_bytes(b"garbage")
+    with pytest.raises(ValueError, match="mirror_damaged"):
+        m.discard(src, ["a.py", "code.py"])
+    assert (src / "code.py").read_bytes() == b"mine"
+    assert (src / "a.py").read_bytes() == b"mine a"  # checked first: the good one is not written either
+    assert m.read_intact("a.py") == b"board a"
+    assert m.read_intact("code.py") is None
+
+
 def test_a_missing_or_broken_meta_is_an_empty_untrusted_mirror(tmp_path):
     m, _ = mirror(tmp_path)
     assert m.meta()["complete"] is False and m.files() == {}

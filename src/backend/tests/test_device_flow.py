@@ -198,6 +198,41 @@ async def test_refresh_fails_when_a_copy_is_lost_while_the_board_is_read(env, bo
     assert m.files().keys() == {"code.py"}  # the mirror was not replaced without it
 
 
+async def test_refresh_fails_when_a_copy_is_damaged_while_the_board_is_read(env, board):
+    """Review 2026-12-05 #3: a copy still there but with other content is not taken as the
+    board's file either."""
+    app, client = env
+    ws = await connect(client, app.token)
+    await project_on_real_board(ws, {"code.py": b"keep me"})
+    m = app.mirror()
+    orig = ws._answer
+
+    def answer(req):
+        if req["op"] == "fs.read_all":
+            (m.blobs / m.files()["code.py"]).write_bytes(b"garbage")
+            return {"files": {}, "same": ["code.py"], "channel": "msc"}
+        return orig(req)
+
+    ws._answer = answer
+    r = await ws.action("board.refresh", {}, "r")
+    assert not r["ok"] and r["error"].startswith("mirror_damaged")
+
+
+async def test_dont_save_refuses_a_damaged_copy_and_keeps_the_local_file(env, board):
+    """Review 2026-12-05 #3: "don't save" wrote a damaged stored copy over the local file
+    and reported success."""
+    app, client = env
+    ws = await connect(client, app.token)
+    await project_on_real_board(ws, {"code.py": b"board code\n"})
+    src = app.project.path / "src"
+    (src / "code.py").write_text("mine\n")
+    m = app.mirror()
+    (m.blobs / m.files()["code.py"]).write_bytes(b"garbage")
+    r = await ws.action("board.discard", {"paths": ["code.py"]}, "d")
+    assert not r["ok"] and r["error"].startswith("mirror_damaged")
+    assert (src / "code.py").read_text() == "mine\n"
+
+
 async def test_save_refuses_a_mirror_of_another_board(env, board):
     app, client = env
     ws = await connect(client, app.token)
