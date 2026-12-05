@@ -80,8 +80,11 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   // on the local disk
   const initialRow = initial ? fileRow(rows, initial.path) : undefined;
   const reread = useRef(!!initialRow && !initialRow.ghost).current;
-  // a draft whose file is gone by now (deleted or renamed outside while the tab was closed)
-  const goneDraft = useRef(initial && !initialRow && initial.file.text !== undefined && initial.text !== initial.saved ? initial.text : null);
+  // a draft whose file is gone by now (deleted or renamed outside while the tab was closed;
+  // only the board's copy may be left, as a ghost row)
+  const goneDraft = useRef(
+    initial && (!initialRow || initialRow.ghost) && initial.file.text !== undefined && initial.text !== initial.saved ? initial.text : null,
+  );
   const [restoring, setRestoringState] = useState(reread);
   const restoringRef = useRef(restoring);
   const setRestoring = (v: boolean) => {
@@ -139,6 +142,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
         }
       })
       .catch((e: any) => {
+        if (live.current.seq !== seq) return; // the file went away meanwhile: its draft is kept
         setRestoreFailed(true);
         setNote({ ok: false, text: translateError(lang, e.message) });
       });
@@ -264,38 +268,44 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   );
 
   // The open file disappeared (deleted or renamed outside, or a ghost that got discarded or
-  // saved). Edits not on disk (typing not written yet, a failed write, a draft in conflict or
-  // from before the tab closed) are kept to copy, as for a file that is no longer text, and
-  // keep the file open until discarded; a clean file just closes (review 2026-12-05, P1).
+  // saved). A local text file whose row is now a ghost is gone from the disk too: only the
+  // board's copy is left (review 2026-12-05 #2). Edits not on disk (typing not written yet,
+  // a failed write, a draft in conflict, being restored or from before the tab closed) are
+  // kept to copy, as for a file that is no longer text, and keep the file open until
+  // discarded; a clean file just closes (review 2026-12-05, P1).
   useEffect(() => {
-    if (!path || row) return;
-    if (!file?.gone) {
-      const s = saver.current;
-      let lost: string | null = null;
-      if (conflict.current || (s && s.dirty)) lost = live.current.text;
-      else if (!s && goneDraft.current !== null && initial?.path === path) lost = goneDraft.current;
-      goneDraft.current = null;
-      s?.dispose(); // nothing is written back to a file that is gone
-      saver.current = null;
-      setConflict(false);
-      setRestoring(false);
-      const before = keptRef.current;
-      if (lost === null && before === null) {
+    if (!path) return;
+    if (file?.gone) {
+      if (kept === null) {
+        // the kept edits were discarded: the gone file closes
         setPath(null);
         setFile(null);
-        return;
       }
-      if (lost !== null) setKept(before === null ? lost : `${before}\n\n${lost}`);
-      setFile({ gone: true });
-      setText("");
-      live.current.text = "";
       return;
     }
-    if (kept === null) {
-      // the kept edits were discarded: the gone file closes
+    if (row && !(row.ghost && file?.text !== undefined)) return;
+    const s = saver.current;
+    let lost: string | null = null;
+    if (conflict.current || (s && s.dirty)) lost = live.current.text;
+    else if (!s && restoringRef.current && initial?.path === path && initial.text !== initial.saved) lost = initial.text;
+    else if (!s && goneDraft.current !== null && initial?.path === path) lost = goneDraft.current;
+    goneDraft.current = null;
+    live.current.seq++; // a read on its way (the restore) no longer applies
+    s?.dispose(); // nothing is written back to a file that is gone
+    saver.current = null;
+    setConflict(false);
+    setRestoring(false);
+    setRestoreFailed(false);
+    const before = keptRef.current;
+    if (lost === null && before === null) {
       setPath(null);
       setFile(null);
+      return;
     }
+    if (lost !== null) setKept(before === null ? lost : `${before}\n\n${lost}`);
+    setFile({ gone: true });
+    setText("");
+    live.current.text = "";
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, kept]);
 

@@ -848,3 +848,61 @@ it("a draft from before the tab closed is kept when its file is gone by now (rev
   expect(host.querySelector(".kept-draft pre")?.textContent).toBe("typed before");
   expect(getOpen("files-gone-d")?.kept).toBe("typed before");
 });
+
+/** The file is deleted on the local disk only: the board still has it, so its row stays as a ghost. */
+const deleteLocally = (b: { state: any }, path: string) => {
+  removeFromTree(b, `src/${path}`);
+  b.state.board = { ...b.state.board, status: [{ path, status: "board_only" }] };
+};
+
+it("a file deleted locally but still on the board keeps the edits not written (review 2026-12-05 #2, P1)", async () => {
+  const b = fake("files-ghost-a", { text: "v1" });
+  const { host, rerender } = renderLive(b);
+  await click(host, "code.py");
+  await typeEnd(host, "!"); // within the 400 ms before the write
+  deleteLocally(b, "code.py");
+  await rerender();
+  expect(host.querySelector(".kept-draft pre")?.textContent).toBe("v1!");
+  expect(host.textContent).toContain(translate("en", "files.gone", { path: "src/code.py" }));
+  await act(async () => sleep(600));
+  expect(b.writes).toEqual([]); // the deleted file is not written again
+  await click(host, "other.py"); // leaving would drop them
+  expect(host.textContent).toContain("Copy or discard the kept edits of src/code.py first");
+  expect(getOpen("files-ghost-a")?.kept).toBe("v1!");
+});
+
+it("a draft from before the tab closed is kept when only the board's copy of its file is left (review 2026-12-05 #2, P1)", async () => {
+  const b = fake("files-ghost-b", { text: "v1" });
+  setOpen("files-ghost-b", { path: "src/code.py", file: { text: "v1" }, text: "typed before", saved: "v1" });
+  deleteLocally(b, "code.py");
+  const { host } = renderLive(b);
+  await act(async () => sleep(10));
+  expect(host.querySelector(".kept-draft pre")?.textContent).toBe("typed before");
+  await click(host, "other.py"); // the draft is not taken for saved and dropped
+  expect(getOpen("files-ghost-b")?.kept).toBe("typed before");
+  expect(getOpen("files-ghost-b")?.path).toBe("src/code.py");
+});
+
+it("a file deleted while its draft is being restored keeps the draft (review 2026-12-05 #2, P1)", async () => {
+  const b = fake("files-ghost-c", { text: "v1" });
+  let open!: () => void;
+  b.readGate = new Promise<void>((r) => (open = r));
+  let gone = false;
+  const action = b.action;
+  b.action = async (name: string, p: any) => {
+    const r = await action(name, p);
+    if (name === "file.read" && gone) throw new Error("not_found: src/code.py");
+    return r;
+  };
+  setOpen("files-ghost-c", { path: "src/code.py", file: { text: "v1" }, text: "typed before", saved: "v1" });
+  const { host, rerender } = renderLive(b);
+  await act(async () => sleep(10)); // the restore's read is on its way
+  gone = true;
+  removeFromTree(b, "src/code.py");
+  await rerender();
+  await act(async () => (open(), sleep(10))); // then it fails: the file is gone
+  expect(host.querySelector(".kept-draft pre")?.textContent).toBe("typed before");
+  expect(host.textContent).toContain(translate("en", "files.gone", { path: "src/code.py" }));
+  expect(host.textContent).not.toContain("not_found");
+  expect(getOpen("files-ghost-c")?.kept).toBe("typed before");
+});
