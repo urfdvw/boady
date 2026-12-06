@@ -67,13 +67,16 @@ final class Bridge implements WebViewCompat.WebMessageListener {
         final String name = m.optString("op", "");
         final JSONObject args = m.optJSONObject("args") != null ? m.optJSONObject("args") : new JSONObject();
         if (id == null) return; // "hello": only registers the proxy
+        // the answer goes to the page that asked: a page loaded since numbers its requests from
+        // 1 again and would take it for its own (review 2026-12-06 #1)
+        final JavaScriptReplyProxy asker = replyProxy;
         Reply reply = new Reply() {
             public void ok(Object result) {
-                answer(id, true, result, null);
+                answer(asker, id, true, result, null);
             }
 
             public void fail(String error) {
-                answer(id, false, null, error);
+                answer(asker, id, false, null, error);
             }
         };
         AsyncOp a = asyncOps.get(name);
@@ -96,7 +99,7 @@ final class Bridge implements WebViewCompat.WebMessageListener {
         });
     }
 
-    private void answer(String id, boolean ok, Object result, String error) {
+    private void answer(JavaScriptReplyProxy to, String id, boolean ok, Object result, String error) {
         JSONObject r = new JSONObject();
         try {
             r.put("id", id);
@@ -106,7 +109,7 @@ final class Bridge implements WebViewCompat.WebMessageListener {
         } catch (JSONException e) {
             return;
         }
-        post(r.toString());
+        post(to, r.toString());
     }
 
     /** A native event for the page. */
@@ -116,18 +119,20 @@ final class Bridge implements WebViewCompat.WebMessageListener {
         } catch (JSONException e) {
             return;
         }
-        post(fields.toString());
+        String s = fields.toString();
+        main.post(() -> send(proxy, s)); // the newest page
     }
 
-    private void post(String s) {
-        main.post(() -> {
-            if (proxy != null) {
-                try {
-                    proxy.postMessage(s);
-                } catch (Exception e) {
-                    Log.w(TAG, "page gone", e);
-                }
-            }
-        });
+    private void post(JavaScriptReplyProxy to, String s) {
+        main.post(() -> send(to, s));
+    }
+
+    private static void send(JavaScriptReplyProxy to, String s) {
+        if (to == null) return;
+        try {
+            to.postMessage(s);
+        } catch (Exception e) {
+            Log.w(TAG, "page gone", e);
+        }
     }
 }
