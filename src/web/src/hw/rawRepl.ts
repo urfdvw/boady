@@ -76,6 +76,7 @@ export class RawRepl {
   }
 
   async enter(timeoutMs = 10000): Promise<void> {
+    this.check(); // cancelled before it began: the running program is not interrupted
     await this.out.write(utf8("\r\x03"));
     await sleep(100);
     await this.out.write(utf8("\x03"));

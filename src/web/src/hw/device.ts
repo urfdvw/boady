@@ -451,9 +451,10 @@ export class DeviceManager implements Hardware {
   /**
    * A whole sync step: holds the REPL write lock and the busy flag (console
    * read-only, agent serial writes refused) from start to end, with the
-   * "syncing" markers around it.
+   * "syncing" markers around it. A sync cancelled while it waited for the lock
+   * never starts: not a byte goes to the board (review 2026-12-05 #4, P2).
    */
-  private syncLocked<T>(fn: () => Promise<T>): Promise<T> {
+  private syncLocked<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     return this.exclusive(async () => {
       this.busy = "sync";
       this.marker(SYNC_START);
@@ -465,7 +466,7 @@ export class DeviceManager implements Hardware {
         this.marker(SYNC_END);
         this.bump();
       }
-    });
+    }, signal);
   }
 
   /** One raw REPL session; the caller must hold the lock (syncLocked). */
@@ -488,7 +489,7 @@ export class DeviceManager implements Hardware {
 
   private withRaw<T>(signal: AbortSignal, fn: (r: RawRepl) => Promise<T>): Promise<T> {
     this.port("repl");
-    return this.syncLocked(() => this.rawSession(signal, fn));
+    return this.syncLocked(() => this.rawSession(signal, fn), signal);
   }
 
   // ---- CIRCUITPY drive ----
@@ -595,7 +596,7 @@ export class DeviceManager implements Hardware {
         } finally {
           await this.rawSession(AbortSignal.timeout(20000), (r) => cpAutoreloadRestore(r, prev)).catch(() => {});
         }
-      });
+      }, signal);
       return { written, deleted, channel: "msc", restarted: false };
     }
     let restart = false;

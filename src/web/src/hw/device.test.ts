@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fromUtf8, parsePyBytes, pyBytes, toBase64, utf8 } from "./bytes";
 import { choosePorts, DeviceManager, replScore } from "./device";
 import { removeFile } from "./msc";
+import { RawRepl } from "./rawRepl";
 import { FakeDir, FakeFile } from "./fakeDrive";
 
 /** A scripted CircuitPython-like board, for faults the emulator cannot produce on demand. */
@@ -247,5 +248,56 @@ describe("role probe", () => {
   it("scores REPL-like output", () => {
     expect(replScore("\r\nKeyboardInterrupt\r\n>>> ")).toBeGreaterThan(replScore("12,34\r\n"));
     expect(replScore("")).toBe(0);
+  });
+});
+
+describe("a sync cancelled while it waits for the port (review 2026-12-05 #4, P2)", () => {
+  /** Holds the port lock (like a console write or another sync) until released. */
+  function holdLock(dm: DeviceManager) {
+    let release!: () => void;
+    void (dm as any).exclusive(() => new Promise<void>((r) => (release = r)));
+    return () => release();
+  }
+
+  for (const [name, op, params] of [
+    ["reading the board", "fs.read_all", {}],
+    ["saving over serial", "fs.apply", { files: { "a.py": toBase64(utf8("x")) }, delete: [] }],
+  ] as const) {
+    it(`${name}: nothing is sent to the board, the program keeps running`, async () => {
+      const { dm } = setup();
+      const { state } = fakeCircuitPython(dm, { hashlib: true });
+      const release = holdLock(dm);
+      const ac = new AbortController();
+      const run = dm.handle(op, params, ac.signal);
+      await new Promise((r) => setTimeout(r, 0));
+      ac.abort(); // Stop, while it waits
+      release();
+      await expect(run).rejects.toThrow("cancelled");
+      expect(state.sent).toBe("");
+      expect(dm.busy).toBeNull();
+    });
+  }
+
+  it("saving to the drive: nothing is sent to the board either", async () => {
+    const { dm } = setup();
+    const { state } = fakeCircuitPython(dm, { hashlib: true });
+    withDrive(dm);
+    const release = holdLock(dm);
+    const ac = new AbortController();
+    const run = dm.handle("fs.apply", { files: {}, delete: ["a.py"] }, ac.signal);
+    await new Promise((r) => setTimeout(r, 0));
+    ac.abort();
+    release();
+    await expect(run).rejects.toThrow("cancelled");
+    expect(state.sent).toBe("");
+  });
+
+  it("a raw REPL session cancelled before it began sends no Ctrl-C", async () => {
+    const sent: string[] = [];
+    const ac = new AbortController();
+    ac.abort();
+    const r = new RawRepl({ write: async (b: Uint8Array) => void sent.push(fromUtf8(b)) }, ac.signal);
+    await expect(r.enter()).rejects.toThrow("cancelled");
+    expect(sent).toEqual([]);
   });
 });
