@@ -913,9 +913,11 @@ function withVersionTab(projectId: string, disk: { text: string }) {
   const b = fake(projectId, disk);
   (b.state as any).git = { status: [{ path: "src/code.py", status: "modified" }], log: [], remotes: [] };
   const commits: string[] = [];
+  const commitProjects: string[] = [];
   const action = b.action;
   (b as any).action = async (name: string, p: any) => {
-    if (name === "git.commit_push") return commits.push(disk.text), { hash: "h", message: "m", pushed: false };
+    // like Backend.action: a git request without a project gets the one open when it is sent
+    if (name === "git.commit_push") return commits.push(disk.text), commitProjects.push(p.project ?? b.state.project.id), { hash: "h", message: "m", pushed: false };
     return action(name, p);
   };
   const host = render(b);
@@ -934,7 +936,7 @@ function withVersionTab(projectId: string, disk: { text: string }) {
     version.remove();
   });
   const commit = () => act(async () => ([...version.querySelectorAll("button")].find((x) => x.textContent?.trim() === "Commit") as HTMLElement).click());
-  return { b, host, version, commits, commit };
+  return { b, host, version, commits, commitProjects, commit };
 }
 
 it("a commit right after typing takes the typed text: the write goes first (review 2026-12-05 #3, P1)", async () => {
@@ -1003,4 +1005,19 @@ it("a commit just after the Files tab closed waits for its last write (review 20
   await clicked;
   await act(async () => sleep(10));
   expect(commits).toEqual(["v1 new"]);
+});
+
+it("a commit names the project it was asked for, also when another one opened while it waited (review 2026-12-05 #4, P1)", async () => {
+  const disk = { text: "v1" };
+  const { b, host, commitProjects, commit } = withVersionTab("files-commit-d", disk);
+  await click(host, "code.py");
+  b.holdWrites = true;
+  await typeEnd(host, " new");
+  const clicked = commit(); // waits for the write
+  await act(async () => sleep(450));
+  b.state.project.id = "another-project"; // opened meanwhile
+  b.release();
+  await clicked;
+  await act(async () => sleep(10));
+  expect(commitProjects).toEqual(["files-commit-d"]); // the backend refuses it: project_changed
 });

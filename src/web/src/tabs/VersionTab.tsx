@@ -57,9 +57,11 @@ export function VersionTab({ backend }: { backend: Backend }) {
       "commit",
       async () => {
         // the commit takes the files on disk: typing not written yet goes there first, and a
-        // write that failed stops the commit (review 2026-12-05 #3, P1)
-        await settleWrites(st?.project?.id);
-        const r = await backend.action("git.commit_push", { message: message.trim() });
+        // write that failed stops the commit (review 2026-12-05 #3, P1). It names the project
+        // it was asked for: opened another one meanwhile, the backend refuses it (#4, P1).
+        const project = st?.project?.id;
+        await settleWrites(project);
+        const r = await backend.action("git.commit_push", { message: message.trim(), ...(project ? { project } : {}) });
         setMessage("");
         return r;
       },
