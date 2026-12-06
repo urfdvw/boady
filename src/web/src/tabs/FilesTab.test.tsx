@@ -1069,3 +1069,67 @@ it("a last write that failed after the Files tab closed keeps refusing commits u
   await commitNow();
   expect(commits).toEqual(["v1 new"]);
 });
+
+for (const how of ["its read fails", "the file changed outside"] as const) {
+  it(`a draft not written when the Files tab opens again (${how}) still refuses commits (review 2026-12-05 #5, P2)`, async () => {
+    const disk = { text: "v1" };
+    const pid = `files-commit-f-${how.length}`;
+    const b = fake(pid, disk);
+    (b.state as any).git = { status: [{ path: "src/code.py", status: "modified" }], log: [], remotes: [] };
+    const commits: string[] = [];
+    let failReads = false;
+    const action = b.action;
+    (b as any).action = async (name: string, p: any) => {
+      if (name === "git.commit_push") return commits.push(disk.text), { hash: "h", message: "m", pushed: false };
+      if (name === "file.read" && failReads) throw new Error("io_error: busy");
+      return action(name, p);
+    };
+    const mount = (el: () => any) => {
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const root = createRoot(host);
+      act(() =>
+        root.render(
+          <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+            {el()}
+          </I18nContext.Provider>,
+        ),
+      );
+      const close = () => {
+        act(() => root.unmount());
+        host.remove();
+      };
+      return { host, close };
+    };
+    const files = mount(() => <FilesTab backend={b as unknown as Backend} landscape />);
+    await click(files.host, "code.py");
+    await typeEnd(files.host, " new");
+    b.failWrites = "disk full";
+    files.close(); // its last write fails: a draft
+    await act(async () => sleep(600));
+    b.failWrites = null;
+    if (how === "its read fails") failReads = true;
+    else disk.text = "changed outside";
+    const again = mount(() => <FilesTab backend={b as unknown as Backend} landscape />);
+    roots.push(again.close);
+    await act(async () => sleep(50));
+    const version = mount(() => <VersionTab backend={b as unknown as Backend} />);
+    roots.push(version.close);
+    const commitNow = () => act(async () => ([...version.host.querySelectorAll("button")].find((x) => x.textContent?.trim() === "Commit") as HTMLElement).click());
+    await commitNow();
+    expect(commits).toEqual([]);
+    expect(version.host.textContent).toContain(translate("en", "err.edits_not_written"));
+    expect(getOpen(pid)?.text).toBe("v1 new"); // the draft is still there
+  });
+}
+
+it("once the draft is settled (here: the disk version chosen) the commit goes ahead (review 2026-12-05 #5, P2)", async () => {
+  setOpen("files-commit-g", { path: "src/code.py", file: { text: "v1" }, text: "typed before", saved: "v0" }); // typed over v0
+  const { host, commits, commit } = withVersionTab("files-commit-g", { text: "v1" });
+  await act(async () => sleep(50));
+  await commit(); // in conflict: refused
+  expect(commits).toEqual([]);
+  await click(host, "code.py"); // opening the file again takes the disk version
+  await commit();
+  expect(commits).toEqual(["v1"]);
+});

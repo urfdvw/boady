@@ -163,6 +163,10 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
       await before?.().catch(() => {}); // a last write still on its way lands first
       await restoreP.current;
       await saver.current?.settle();
+      // a draft not written (its restore failed, or the file changed under it) or kept edits
+      // stop the commit until they are written or discarded (review 2026-12-05 #5, P2)
+      const why = hold();
+      if (why) throw new Error(why);
     });
     return () => {
       off();
