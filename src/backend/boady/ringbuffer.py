@@ -91,9 +91,11 @@ class RingBuffer:
             # a trailing newline gives an empty last element; keep it attached
             keep = tail + 1 if data.endswith(b"\n") else tail
             if len(lines) > keep:
-                dropped = b"\n".join(lines[: len(lines) - keep]) + b"\n"
-                start += len(dropped)
-                data = data[len(dropped):]
+                # every line dropped (tail=0, no newline at the end): the cursor stops at the
+                # end, not one past it (review 2026-12-06 #2)
+                cut = len(data) if keep == 0 else len(b"\n".join(lines[: len(lines) - keep])) + 1
+                start += cut
+                data = data[cut:]
         return data, start, truncated
 
     async def read(

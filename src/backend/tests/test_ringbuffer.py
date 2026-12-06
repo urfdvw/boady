@@ -24,6 +24,19 @@ async def test_tail():
     assert (await rb.read(tail=2)).text == "d\ne"
 
 
+async def test_tail_zero_ends_at_the_end():
+    """Review 2026-12-06 #2: tail=0 returns nothing and a cursor at the end (not one past it),
+    so the next output is read whole, with or without a newline at the end, and when empty."""
+    for before in (b">>> ", b"", b"a\nb\n", b"a\nb"):
+        rb = RingBuffer(1024)
+        await rb.append(before)
+        r = await rb.read(tail=0)
+        assert (r.text, r.start, r.cursor) == ("", len(before), len(before)), before
+        await rb.append(b"DONE\n")
+        assert (await rb.read(since=r.cursor)).text == "DONE\n"
+        assert (await rb.read(since=r.cursor, wait_for="DONE")).matched
+
+
 async def test_eviction_truncated():
     rb = RingBuffer(10)
     await rb.append(b"0123456789")
