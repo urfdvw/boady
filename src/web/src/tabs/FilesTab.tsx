@@ -111,13 +111,16 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     if (restoringRef.current && initial && initial.text !== initial.saved) return t("files.draftRestoreFirst", { path: p });
     return null;
   };
-  const restore = (): Promise<void> => {
+  const restore = (before?: () => Promise<void>): Promise<void> => {
     const restored = initial!;
     const p = restored.path;
     const draft = restored.text !== restored.saved ? restored.text : null;
     const seq = ++live.current.seq;
     setRestoreFailed(false);
-    return call("file.read", { path: p })
+    // the draft a closed tab is still restoring or writing lands before this tab reads the
+    // file, or its write could land after this tab's newer edits (review 2026-12-06 #1)
+    return (before ? before().catch(() => {}) : Promise.resolve())
+      .then(() => call("file.read", { path: p }))
       .then((f: { text?: string; binary?: boolean; size?: number }) => {
         if (live.current.seq !== seq || live.current.path !== p) return; // another file was opened
         setRestoring(false);
@@ -150,10 +153,6 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
         setNote({ ok: false, text: translateError(lang, e.message) });
       });
   };
-  useEffect(() => {
-    if (reread) restoreP.current = restore();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   // the project the open file was stored for (the store is per project)
   const storedFor = useRef<string | undefined>(projectId);
   // closing the tab writes what is still pending; once written, the stored copy is no draft.
@@ -162,6 +161,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     // the draft a closed tab could not write is this tab's now: its restore writes it or keeps it
     const before = leftover(projectId);
     setLeftover(projectId, null);
+    if (reread) restoreP.current = restore(before);
     const off = addWriter(projectId, async () => {
       await before?.().catch(() => {}); // a last write still on its way lands first
       await restoreP.current;

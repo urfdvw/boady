@@ -1189,3 +1189,98 @@ for (const [outcome, expected] of [
     if (!expected.length) expect(document.body.textContent).toContain(translate("en", "err.edits_not_written"));
   });
 }
+
+it("a tab opened again while the closed tab still restores its draft reads the file only once that draft is written: its later edits stay (review 2026-12-06 #1)", async () => {
+  const disk = { text: "v1" };
+  const pid = "files-restore-late";
+  const b = fake(pid, disk);
+  let open!: () => void;
+  b.readGate = new Promise<void>((r) => (open = r));
+  setOpen(pid, { path: "src/code.py", file: { text: "v1" }, text: "old draft", saved: "v1" });
+  const mount = () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() =>
+      root.render(
+        <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+          <FilesTab backend={b as unknown as Backend} landscape />
+        </I18nContext.Provider>,
+      ),
+    );
+    return {
+      host,
+      close: () => {
+        act(() => root.unmount());
+        host.remove();
+      },
+    };
+  };
+  const first = mount();
+  await act(async () => sleep(10)); // its restore reads the disk
+  first.close(); // closed before the disk answered
+  b.readGate = null;
+  open(); // the disk answers the closed tab now
+  await act(async () => sleep(10));
+  const again = mount(); // opened again at once
+  await act(async () => sleep(20));
+  expect(editorText(again.host)).toBe("old draft");
+  await typeEnd(again.host, " NEW");
+  again.close(); // writes the new edits now
+  await act(async () => sleep(600)); // longer than the autosave delay
+  expect(disk.text).toBe("old draft NEW");
+  expect(b.writes.at(-1)).toBe("old draft NEW");
+  const third = mount();
+  await act(async () => sleep(20));
+  expect(editorText(third.host)).toBe("old draft NEW");
+  third.close();
+});
+
+it("a tab opened again while the closed tab's last write is on its way reads the file after it: its later edits stay (review 2026-12-06 #1)", async () => {
+  const disk = { text: "v1" };
+  const pid = "files-close-late";
+  const b = fake(pid, disk);
+  const action = b.action;
+  let first = true;
+  (b as any).action = async (name: string, p: any) => {
+    if (name === "file.write" && first) {
+      first = false;
+      await sleep(300); // the closing write is slow
+    }
+    return action(name, p);
+  };
+  const mount = () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() =>
+      root.render(
+        <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+          <FilesTab backend={b as unknown as Backend} landscape />
+        </I18nContext.Provider>,
+      ),
+    );
+    return {
+      host,
+      close: () => {
+        act(() => root.unmount());
+        host.remove();
+      },
+    };
+  };
+  const a = mount();
+  await act(async () => ([...a.host.querySelectorAll(".tree-name")].find((x) => x.textContent?.includes("code.py")) as HTMLElement).click());
+  await typeEnd(a.host, " A");
+  a.close(); // its write starts and takes a while
+  const again = mount();
+  for (let i = 0; i < 100 && editorText(again.host) !== "v1 A"; i++) await act(async () => sleep(10));
+  expect(editorText(again.host)).toBe("v1 A");
+  await typeEnd(again.host, " NEW");
+  again.close();
+  await act(async () => sleep(600));
+  expect(disk.text).toBe("v1 A NEW");
+  const third = mount();
+  await act(async () => sleep(20));
+  expect(editorText(third.host)).toBe("v1 A NEW");
+  third.close();
+});
