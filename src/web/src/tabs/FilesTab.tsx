@@ -170,24 +170,32 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     });
     return () => {
       off();
+      // a draft left unsettled (restore failed, in conflict, kept edits) keeps refusing
+      // commits after the tab closed, until a Files tab opens again and takes it over
+      // (review 2026-12-05 #6, P2)
+      const unsettled = hold();
       const s = saver.current;
       const pid = storedFor.current;
       s?.dispose();
-      if (!s) return;
+      if (!s && !unsettled) return;
       // no retry from here: a draft is written only by a Files tab, over the version it was
       // typed on (#59); until then commits are refused
-      const job = s.flush().then(() => {
-        const cur = getOpen(pid);
-        if (cur && !s.dirty && cur.text === s.written) setOpen(pid, { ...cur, saved: s.written });
-      });
+      const job = s
+        ? s.flush().then(() => {
+            const cur = getOpen(pid);
+            if (cur && !s.dirty && cur.text === s.written) setOpen(pid, { ...cur, saved: s.written });
+          })
+        : Promise.resolve();
       const last = async () => {
+        if (unsettled) throw new Error(unsettled);
         await job;
-        if (s.dirty) throw new Error(s.error || "write_pending");
+        if (s?.dirty) throw new Error(s.error || "write_pending");
       };
       setLeftover(pid, last);
-      void job.then(() => {
-        if (!s.dirty && leftover(pid) === last) setLeftover(pid, null);
-      });
+      if (!unsettled)
+        void job.then(() => {
+          if (!s?.dirty && leftover(pid) === last) setLeftover(pid, null);
+        });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

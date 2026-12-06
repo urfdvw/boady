@@ -1111,7 +1111,6 @@ for (const how of ["its read fails", "the file changed outside"] as const) {
     if (how === "its read fails") failReads = true;
     else disk.text = "changed outside";
     const again = mount(() => <FilesTab backend={b as unknown as Backend} landscape />);
-    roots.push(again.close);
     await act(async () => sleep(50));
     const version = mount(() => <VersionTab backend={b as unknown as Backend} />);
     roots.push(version.close);
@@ -1120,6 +1119,12 @@ for (const how of ["its read fails", "the file changed outside"] as const) {
     expect(commits).toEqual([]);
     expect(version.host.textContent).toContain(translate("en", "err.edits_not_written"));
     expect(getOpen(pid)?.text).toBe("v1 new"); // the draft is still there
+    // closed again with the draft still unsettled: commits stay refused (review 2026-12-05 #6, P2)
+    again.close();
+    await act(async () => sleep(50));
+    await commitNow();
+    expect(commits).toEqual([]);
+    expect(getOpen(pid)?.text).toBe("v1 new");
   });
 }
 
