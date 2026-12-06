@@ -329,3 +329,28 @@ async def test_commit_push_message_typed_generated_and_no_remote(tmp_path):
     assert res["pushed"] is False and res["hash"]
     with pytest.raises(ValueError, match="nothing_to_commit"):
         await gitops.commit_push(solo, "")
+
+
+async def test_diff_of_a_renamed_file_shows_what_it_lost(tmp_path):
+    """Review 2026-12-06 #2: a renamed file's diff compares it with its old path (the rename and
+    the removed lines), not with nothing; per file and in the whole diff. A new file at the old
+    path is a separate addition."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    await gitops.init(repo)
+    (repo / "a.py").write_text("one\ntwo\nthree\n")
+    await gitops.commit(repo, "init")
+    subprocess.run(["git", "mv", "a.py", "b.py"], cwd=repo, check=True)
+    (repo / "b.py").write_text("one\nthree\n")
+    assert await gitops.status(repo) == [{"path": "b.py", "status": "renamed", "from": "a.py"}]
+    for d in (await gitops.diff(repo), await gitops.diff(repo, "b.py")):
+        assert "rename from a.py" in d and "rename to b.py" in d
+        assert "-two" in d and "new file" not in d
+    (repo / "a.py").write_text("fresh\n")
+    d = await gitops.diff(repo)
+    assert "rename from a.py" in d and "-two" in d and "+fresh" in d
+    assert d.count("+fresh") == 1
+    # also when the user's git config turns rename detection off
+    subprocess.run(["git", "config", "diff.renames", "false"], cwd=repo, check=True)
+    d = await gitops.diff(repo, "b.py")
+    assert "rename from a.py" in d and "-two" in d

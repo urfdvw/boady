@@ -42,7 +42,7 @@ async def has_commits(repo: Path) -> bool:
 
 async def status(repo: Path) -> list[dict[str, str]]:
     """Changed files: [{path, status}] with status in added/modified/deleted/renamed."""
-    out = await git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    out = await git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--renames")
     entries: list[dict[str, str]] = []
     parts = out.split("\0")
     i = 0
@@ -86,7 +86,10 @@ async def diff(repo: Path, path: str | None = None) -> str:
                 chunks.append(res.stdout)
                 continue
         if head:
-            chunks.append(await git(repo, "diff", "HEAD", "--", f["path"]))
+            # a rename compares the file with its old path: the lines it lost show too
+            # (review 2026-12-06 #2); -M and --renames whatever diff.renames says in the user's config
+            paths = [f["from"], f["path"]] if f.get("from") else [f["path"]]
+            chunks.append(await git(repo, "diff", "-M", "HEAD", "--", *paths))
     return "".join(chunks)
 
 
