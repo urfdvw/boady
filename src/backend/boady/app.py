@@ -541,6 +541,8 @@ class App:
         if self.session:
             try:
                 await self.session.connect()
+            except AgentClosed:
+                return  # its project was closed meanwhile: the one open now has its own start
             except Exception as e:
                 await self.notice(f"Claude Code could not start: {e}", "error")
         try:

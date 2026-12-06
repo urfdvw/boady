@@ -48,6 +48,7 @@ class FakeClient:
     script = None  # async fn(client, text)
     hold: asyncio.Event | None = None  # the next connect waits for it
     held_fails: str | None = None  # ... and then fails with this message
+    disconnect_hold: asyncio.Event | None = None  # the next disconnect waits for it
 
     def __init__(self, options: Any):
         self.options = options
@@ -66,6 +67,9 @@ class FakeClient:
         self.connected = True
 
     async def disconnect(self):
+        gate, FakeClient.disconnect_hold = FakeClient.disconnect_hold, None
+        if gate is not None:
+            await gate.wait()
         self.connected = False
 
     async def query(self, text: str, session_id: str = "default"):
@@ -96,11 +100,14 @@ def fake_client():
     FakeClient.script = None
     FakeClient.hold = None
     FakeClient.held_fails = None
+    FakeClient.disconnect_hold = None
+    FakeClient.disconnect_hold = None
     yield FakeClient
     FakeClient.instances = []
     FakeClient.script = None
     FakeClient.hold = None
     FakeClient.held_fails = None
+    FakeClient.disconnect_hold = None
 
 
 @pytest.fixture

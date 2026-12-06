@@ -217,3 +217,61 @@ async def test_a_session_closed_while_the_message_starts_sends_nothing(project, 
         await s.send("for A")
     assert fake_client.instances[-1].queries == [] and not s.running
     assert after_close == []  # no turn start in the chat for a turn that never runs
+
+
+async def _until(cond, what):
+    for _ in range(200):
+        if cond():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(what)
+
+
+async def test_a_session_closed_while_its_old_client_goes_drops_the_message(project, fake_client):
+    """Review 2026-12-05 #6: closed while the restart waited for the old client to
+    disconnect; the connect took the closed session for a live one and ran the message."""
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    async def ask(name, tinput, tid):
+        return False, "no"
+
+    s = AgentSession(project, emit, ask, None, [], env={}, client_factory=fake_client)
+    await s.connect()
+    old = s.client
+    s.env = {"CLAUDE_CODE_OAUTH_TOKEN": "new"}  # the message restarts Claude Code
+    gate = fake_client.disconnect_hold = asyncio.Event()
+    sending = asyncio.create_task(s.send("for A"))
+    await _until(lambda: fake_client.disconnect_hold is None, "the old client did not start to go")
+    await s.close()  # another project opened
+    gate.set()
+    with pytest.raises(AgentClosed):
+        await sending
+    assert all(c.queries == [] for c in fake_client.instances)
+    assert not any(c.connected for c in fake_client.instances) and s.client is None and not old.connected
+    assert events == []
+
+
+async def test_a_connect_waiting_for_another_one_is_stale_after_close(project, fake_client):
+    """Review 2026-12-05 #6: a close() while a connect waits for the lock makes it stale too."""
+
+    async def emit(ev):
+        pass
+
+    async def ask(name, tinput, tid):
+        return False, "no"
+
+    s = AgentSession(project, emit, ask, None, [], env={}, client_factory=fake_client)
+    gate = fake_client.hold = asyncio.Event()
+    first = asyncio.create_task(s.connect())
+    await _until(lambda: fake_client.hold is None, "the first connect did not start")
+    second = asyncio.create_task(s.connect())  # waits for the lock
+    await asyncio.sleep(0.01)
+    await s.close()
+    gate.set()
+    for t in (first, second):
+        with pytest.raises(AgentClosed):
+            await t
+    assert len(fake_client.instances) == 1 and s.client is None

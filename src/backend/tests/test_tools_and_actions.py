@@ -353,7 +353,7 @@ async def test_stop_also_ends_agent_calls_queued_or_still_running(env, tool_hand
     assert not (await later).get("is_error")
 
 
-@pytest.mark.parametrize("a_connect", ["connects late", "fails"])
+@pytest.mark.parametrize("a_connect", ["connects late", "fails", "old client goes slowly"])
 async def test_a_message_for_a_project_closed_while_claude_connects_never_runs(env, fake_client, a_connect):
     """Review 2026-12-05 #5: a message to A restarted A's Claude Code; B opened meanwhile
     (an action already on its way: the reviewer cloned B); A's client then connected and ran
@@ -385,15 +385,20 @@ async def test_a_message_for_a_project_closed_while_claude_connects_never_runs(e
             ws.inbox.append(m)
 
     pumping = asyncio.create_task(pump())
-    gate = fake_client.hold = asyncio.Event()
+    gate = asyncio.Event()
+    if a_connect == "old client goes slowly":  # B opens while A's old client disconnects (#6)
+        fake_client.disconnect_hold = gate
+    else:
+        fake_client.hold = gate
     if a_connect == "fails":  # its failure is A's: B's chat and B's Claude Code stay as they are
         fake_client.held_fails = "cli crashed"
     await ws.send({"type": "user_message", "text": "for A"})
-    for _ in range(100):  # the message's restart is the connect being held
-        if fake_client.hold is None and session_a._starting:
+    held = lambda: fake_client.hold is None and fake_client.disconnect_hold is None  # noqa: E731
+    for _ in range(100):  # the message's restart is what is being held
+        if held() and session_a._starting:
             break
         await asyncio.sleep(0.01)
-    assert fake_client.hold is None and session_a._starting
+    assert held() and session_a._starting
     late = fake_client.instances[-1]
     # actions run next to the message, as the server runs them; opening B reads the board,
     # whose answer the server reads after the message (one at a time), as in the app
@@ -421,3 +426,52 @@ async def test_a_message_for_a_project_closed_while_claude_connects_never_runs(e
     assert not any("could not start" in str(m.get("item", {}).get("text", "")) for m in events)
     assert app.session.project.id == b and not app.session.running
     assert app.session.client is not None and app.session.client.connected
+
+
+async def test_opening_a_project_closed_while_claude_connects_says_nothing_in_the_next_one(env, fake_client):
+    """Review 2026-12-05 #6: A's start went stale (B opened while it connected): no
+    "could not start" in B's chat, and A's start does not go on to read the board for B."""
+    app, client = env
+    ws = await connect(client, app.token)
+    a = await board_and_project(ws, "a", rid="1")
+    b = (await ws.action("project.create", {"name": "b"}, "2"))["result"]["project"]["id"]
+    await ws.action("project.select", {"id": a}, "3")
+    session_a = app.session
+    for _ in range(100):
+        if session_a.client is not None:
+            break
+        await asyncio.sleep(0.02)
+    session_a.env = {"CLAUDE_CODE_OAUTH_TOKEN": "new"}  # the next start restarts Claude Code
+    gate = fake_client.hold = asyncio.Event()
+    starting_a = asyncio.create_task(app.project_ready())  # A's start, held in its connect
+    for _ in range(100):
+        if fake_client.hold is None:
+            break
+        await asyncio.sleep(0.01)
+    assert fake_client.hold is None
+    selecting = asyncio.create_task(app.handle({"type": "action", "id": "4", "action": "project.select", "params": {"id": b}}, app.conn))
+    for _ in range(300):
+        if app.project and app.project.id == b:
+            break
+        try:
+            ws.inbox.append(await ws.recv(timeout=0.01))
+        except Exception:
+            pass
+    assert app.project.id == b
+    reads = len(ws.hw_log)
+    gate.set()
+    while not (starting_a.done() and selecting.done()):  # the page answers the board meanwhile
+        try:
+            ws.inbox.append(await ws.recv(timeout=0.05))
+        except Exception:
+            pass
+    await asyncio.sleep(0.1)
+    for _ in range(5):
+        try:
+            ws.inbox.append(await ws.recv(timeout=0.05))
+        except Exception:
+            break
+    starting_a.result()
+    notices = [m["item"].get("text", "") for m in ws.inbox if m.get("type") == "agent_event" and m.get("kind") == "item"]
+    assert not any("could not start" in t for t in notices), notices
+    assert len([h for h in ws.hw_log[reads:] if h["op"] == "fs.read_all"]) <= 1  # B's own read only

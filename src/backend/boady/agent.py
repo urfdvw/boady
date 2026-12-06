@@ -232,18 +232,30 @@ class AgentSession:
         return PermissionResultDeny(message=message or "The user denied this action.")
 
     # -- lifecycle ----------------------------------------------------------
-    async def connect(self) -> None:
+    async def connect(self, gen: int | None = None) -> None:
         """Connect, or reconnect (resuming the transcript) when the system prompt or the
         environment (a new login token, code review #7) changed since the client was
-        started (review 8). Never during a turn: the next ``send`` picks it up."""
+        started (review 8). Never during a turn: the next ``send`` picks it up.
+
+        ``gen``: the session as the caller found it (default: now). A ``close()`` at any
+        point after that (while waiting for the lock, for the old client to go, or for the
+        new one to connect) makes this connect stale: ``AgentClosed``, and a client that
+        connected late is shut again (review 2026-12-05 #5, #6)."""
+        gen = self._gen if gen is None else gen
+
+        def live() -> None:
+            if gen != self._gen:
+                raise AgentClosed("agent_closed")
+
         async with self._lock:
+            live()
             opts = self.build_options()
             if self.client is not None:
                 if self.running or (opts.system_prompt, dict(opts.env)) == self._client_prompt:
                     return
-                await self.close()
+                await self._shutdown()  # a restart, not a close: this connect goes on
+                live()
                 opts = self.build_options()  # the transcript may exist now: resume it
-            gen = self._gen
             client = self.client_factory(opts)
             await client.connect()
             if gen != self._gen:  # closed while connecting: this client is nobody's
@@ -257,7 +269,12 @@ class AgentSession:
             self._reader = asyncio.create_task(self._read_loop())
 
     async def close(self) -> None:
+        """The session is closed (its project closed, or a failed start): whatever is on
+        its way to connect or to send is stale."""
         self._gen += 1
+        await self._shutdown()
+
+    async def _shutdown(self) -> None:
         client, self.client = self.client, None
         if self._reader:
             self._reader.cancel()
@@ -275,9 +292,9 @@ class AgentSession:
         if self.running or self._starting:
             raise AgentBusy("agent_busy")
         self._starting = True
+        gen = self._gen  # as the message found the session: a close() from now on drops it
         try:
-            await self.connect()
-            gen = self._gen
+            await self.connect(gen)
 
             def live() -> None:
                 if gen != self._gen or self.client is None:
