@@ -40,9 +40,23 @@ export function addWriter(projectId: string | undefined, settle: () => Promise<v
   return () => set.delete(settle);
 }
 
+/** The last write of a closed Files tab, per project: it keeps a commit waiting, and once
+ *  it failed keeps refusing commits (its text is a draft, not on disk), until the Files tab
+ *  opens again and takes the draft over (review 2026-12-05 #4, P2). */
+const leftovers = new Map<string, () => Promise<void>>();
+
+export function setLeftover(projectId: string | undefined, settle: (() => Promise<void>) | null): void {
+  if (!projectId) return;
+  if (settle) leftovers.set(projectId, settle);
+  else leftovers.delete(projectId);
+}
+
+export const leftover = (projectId: string | undefined) => leftovers.get(projectId ?? "");
+
 /** Every edit of the project is on disk, or this throws ``edits_not_written``. */
 export async function settleWrites(projectId: string | undefined): Promise<void> {
-  for (const settle of [...(writers.get(projectId ?? "") ?? [])]) {
+  const last = leftover(projectId);
+  for (const settle of [...(writers.get(projectId ?? "") ?? []), ...(last ? [last] : [])]) {
     try {
       await settle();
     } catch (e: any) {

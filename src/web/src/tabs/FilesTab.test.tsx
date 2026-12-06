@@ -1021,3 +1021,51 @@ it("a commit names the project it was asked for, also when another one opened wh
   await act(async () => sleep(10));
   expect(commitProjects).toEqual(["files-commit-d"]); // the backend refuses it: project_changed
 });
+
+it("a last write that failed after the Files tab closed keeps refusing commits until the tab writes it (review 2026-12-05 #4, P2)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-commit-e", disk);
+  (b.state as any).git = { status: [{ path: "src/code.py", status: "modified" }], log: [], remotes: [] };
+  const commits: string[] = [];
+  const action = b.action;
+  (b as any).action = async (name: string, p: any) => {
+    if (name === "git.commit_push") return commits.push(disk.text), { hash: "h", message: "m", pushed: false };
+    return action(name, p);
+  };
+  const mount = (el: () => any) => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() =>
+      root.render(
+        <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+          {el()}
+        </I18nContext.Provider>,
+      ),
+    );
+    const close = () => {
+      act(() => root.unmount());
+      host.remove();
+    };
+    return { host, close };
+  };
+  const files = mount(() => <FilesTab backend={b as unknown as Backend} landscape />);
+  await click(files.host, "code.py");
+  await typeEnd(files.host, " new");
+  b.failWrites = "disk full";
+  files.close(); // its last write fails
+  await act(async () => sleep(600));
+  const version = mount(() => <VersionTab backend={b as unknown as Backend} />);
+  roots.push(version.close);
+  const commitNow = () => act(async () => ([...version.host.querySelectorAll("button")].find((x) => x.textContent?.trim() === "Commit") as HTMLElement).click());
+  await commitNow();
+  await commitNow(); // still refused later on: nothing retried it
+  expect(commits).toEqual([]);
+  expect(version.host.textContent).toContain(translate("en", "err.edits_not_written"));
+  b.failWrites = null;
+  const again = mount(() => <FilesTab backend={b as unknown as Backend} landscape />); // the tab writes the draft
+  roots.push(again.close);
+  await act(async () => sleep(50));
+  await commitNow();
+  expect(commits).toEqual(["v1 new"]);
+});

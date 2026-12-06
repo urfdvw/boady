@@ -5,7 +5,7 @@ import { CodeEditor } from "../components/CodeEditor";
 import { DiffView } from "../components/DiffView";
 import { translateError, useI18n } from "../i18n";
 import { AutoSaver } from "../state/autosave";
-import { addWriter, getOpen, readApplies, setOpen, type OpenFile, type ReadTicket } from "../state/drafts";
+import { addWriter, getOpen, leftover, readApplies, setLeftover, setOpen, type OpenFile, type ReadTicket } from "../state/drafts";
 import { fileRow, mergeTree, rowKey, srcRel, SRC, visibleRows, type Mark } from "../state/fileTree";
 
 const MARK_CLASS: Record<Mark, string> = { A: "mark-a", D: "mark-d", M: "mark-m" };
@@ -156,7 +156,11 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   // closing the tab writes what is still pending; once written, the stored copy is no draft.
   // A commit waits for the open file's writes, also for this last one (review 2026-12-05 #3).
   useEffect(() => {
+    // the draft a closed tab could not write is this tab's now: its restore writes it or keeps it
+    const before = leftover(projectId);
+    setLeftover(projectId, null);
     const off = addWriter(projectId, async () => {
+      await before?.().catch(() => {}); // a last write still on its way lands first
       await restoreP.current;
       await saver.current?.settle();
     });
@@ -166,14 +170,20 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
       const pid = storedFor.current;
       s?.dispose();
       if (!s) return;
-      const last = addWriter(pid, () => s.settle());
-      void s
-        .flush()
-        .then(() => {
-          const cur = getOpen(pid);
-          if (cur && !s.dirty && cur.text === s.written) setOpen(pid, { ...cur, saved: s.written });
-        })
-        .finally(last);
+      // no retry from here: a draft is written only by a Files tab, over the version it was
+      // typed on (#59); until then commits are refused
+      const job = s.flush().then(() => {
+        const cur = getOpen(pid);
+        if (cur && !s.dirty && cur.text === s.written) setOpen(pid, { ...cur, saved: s.written });
+      });
+      const last = async () => {
+        await job;
+        if (s.dirty) throw new Error(s.error || "write_pending");
+      };
+      setLeftover(pid, last);
+      void job.then(() => {
+        if (!s.dirty && leftover(pid) === last) setLeftover(pid, null);
+      });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
