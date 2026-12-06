@@ -18,7 +18,7 @@ from typing import Any, Awaitable, Callable
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 
 from . import commitmsg, files, github_login, gitops, identify, libraries, login, mcp_tools, pairing, permissions, projects, sync
-from .agent import AgentBusy, AgentSession, claude_env
+from .agent import AgentBusy, AgentClosed, AgentSession, claude_env
 from .config import PROJECT_TYPES, Paths
 from .hardware import INTERRUPTED, DeviceState, HardwareBridge, HardwareError
 from .proc import ProcError, run
@@ -346,18 +346,26 @@ class App:
         if self.session is None:
             await self.send({"type": "error", "error": "no_project"})
             return
+        session = self.session
         try:
-            await self.session.send(text)
+            await session.send(text)
         except AgentBusy:
             # the running turn goes on; this message is not sent (code review #42)
             await self.emit_agent({"kind": "item", "item": {"id": f"n{time.time()}", "kind": "notice", "level": "error", "text": "agent_busy"}})
             return
+        except AgentClosed:
+            # its project was closed while the message started: dropped, and nothing of it
+            # reaches the chat of the project open now (review 2026-12-05 #5)
+            log.info("a message for a closed project was dropped")
+            return
         except Exception as e:
+            if self.session is not session:
+                log.warning("a closed project's message failed to start: %s", e)
+                return
             await self.emit_agent({"kind": "item", "item": {"id": f"n{time.time()}", "kind": "notice", "level": "error", "text": f"Claude Code could not start: {e}"}})
             await self.emit_agent({"kind": "turn_end", "result": {"is_error": True, "subtype": "start_failed"}})
-            if self.session:
-                self.session.running = False
-                await self.session.close()
+            session.running = False
+            await session.close()
         await self.push_state()
 
     async def on_interrupt(self) -> None:

@@ -351,3 +351,73 @@ async def test_stop_also_ends_agent_calls_queued_or_still_running(env, tool_hand
     req = await ws.wait(lambda m: m.get("type") == "hw.request" and m["op"] == "fs.apply")
     await ws.send({"type": "hw.response", "id": req["id"], "ok": True, "result": {"written": ["code.py"], "deleted": []}})
     assert not (await later).get("is_error")
+
+
+@pytest.mark.parametrize("a_connect", ["connects late", "fails"])
+async def test_a_message_for_a_project_closed_while_claude_connects_never_runs(env, fake_client, a_connect):
+    """Review 2026-12-05 #5: a message to A restarted A's Claude Code; B opened meanwhile
+    (an action already on its way: the reviewer cloned B); A's client then connected and ran
+    the message, its answer in B's chat and out of reach of Stop."""
+    app, client = env
+    ws = await connect(client, app.token)
+    a = await board_and_project(ws, "a", rid="1")
+    b = (await ws.action("project.create", {"name": "b"}, "2"))["result"]["project"]["id"]
+    await ws.action("project.select", {"id": a}, "3")
+    session_a = app.session
+    for _ in range(100):  # A's Claude Code is up (opening A connects it in the background)
+        if session_a.client is not None:
+            break
+        await asyncio.sleep(0.02)
+    assert session_a.client is not None
+    session_a.env = {"CLAUDE_CODE_OAUTH_TOKEN": "new"}  # the next message restarts it
+
+    async def pump():  # the page keeps reading (heartbeat, board requests) all along
+        while True:
+            try:
+                m = await ws.recv(timeout=0.1)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                await asyncio.sleep(0.01)
+                continue
+            if m["type"] in ("_CLOSE", "_CLOSING", "_CLOSED", "_ERROR"):
+                return
+            ws.inbox.append(m)
+
+    pumping = asyncio.create_task(pump())
+    gate = fake_client.hold = asyncio.Event()
+    if a_connect == "fails":  # its failure is A's: B's chat and B's Claude Code stay as they are
+        fake_client.held_fails = "cli crashed"
+    await ws.send({"type": "user_message", "text": "for A"})
+    for _ in range(100):  # the message's restart is the connect being held
+        if fake_client.hold is None and session_a._starting:
+            break
+        await asyncio.sleep(0.01)
+    assert fake_client.hold is None and session_a._starting
+    late = fake_client.instances[-1]
+    # actions run next to the message, as the server runs them; opening B reads the board,
+    # whose answer the server reads after the message (one at a time), as in the app
+    selecting = asyncio.create_task(app.handle({"type": "action", "id": "4", "action": "project.select", "params": {"id": b}}, app.conn))
+    for _ in range(200):
+        if app.project and app.project.id == b:
+            break
+        await asyncio.sleep(0.01)
+    assert app.project.id == b and app.session is not session_a
+    gate.set()  # A's client connects only now
+    await asyncio.wait_for(selecting, 10)
+    for _ in range(100):  # the message has run its course
+        if not session_a._starting:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.2)
+    pumping.cancel()
+    assert app.conn is not None  # the page stayed connected: nothing cancelled the message
+    assert not session_a._starting
+    assert late.queries == [] and not late.connected and session_a.client is None
+    assert all(c.queries == [] for c in fake_client.instances)
+    events = [m for m in ws.inbox if m.get("type") == "agent_event"]
+    assert not any(m.get("kind") == "item" and m["item"].get("text") == "for A" for m in events)
+    assert not any(m.get("kind") in ("turn_start", "turn_end") for m in events)
+    assert not any("could not start" in str(m.get("item", {}).get("text", "")) for m in events)
+    assert app.session.project.id == b and not app.session.running
+    assert app.session.client is not None and app.session.client.connected

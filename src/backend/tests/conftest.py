@@ -46,6 +46,8 @@ class FakeClient:
 
     instances: list["FakeClient"] = []
     script = None  # async fn(client, text)
+    hold: asyncio.Event | None = None  # the next connect waits for it
+    held_fails: str | None = None  # ... and then fails with this message
 
     def __init__(self, options: Any):
         self.options = options
@@ -56,6 +58,11 @@ class FakeClient:
         FakeClient.instances.append(self)
 
     async def connect(self, prompt=None):
+        gate, FakeClient.hold = FakeClient.hold, None
+        if gate is not None:
+            await gate.wait()
+            if FakeClient.held_fails:
+                raise RuntimeError(FakeClient.held_fails)
         self.connected = True
 
     async def disconnect(self):
@@ -87,9 +94,13 @@ class FakeClient:
 def fake_client():
     FakeClient.instances = []
     FakeClient.script = None
+    FakeClient.hold = None
+    FakeClient.held_fails = None
     yield FakeClient
     FakeClient.instances = []
     FakeClient.script = None
+    FakeClient.hold = None
+    FakeClient.held_fails = None
 
 
 @pytest.fixture

@@ -1,12 +1,13 @@
 """AgentSession pieces that need no real Claude: options, hooks, transcript history."""
 
+import asyncio
 import json
 
 import pytest
 
 from boady import agent as agent_mod
 from boady import projects
-from boady.agent import AgentSession
+from boady.agent import AgentClosed, AgentSession
 from boady.project_table import Project
 
 
@@ -169,3 +170,50 @@ async def test_connect_restarts_only_for_a_changed_prompt_and_never_mid_turn(pro
     await s.connect()
     assert len(fake_client.instances) == 3
     await s.close()
+
+
+async def test_a_session_closed_while_it_connects_drops_the_message_and_the_late_client(project, fake_client):
+    """Review 2026-12-05 #5: close() during a (re)connect could not stop it: the client was
+    registered afterwards and the message ran in a session that was closed."""
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    async def ask(name, tinput, tid):
+        return False, "no"
+
+    s = AgentSession(project, emit, ask, None, [], env={}, client_factory=fake_client)
+    gate = fake_client.hold = asyncio.Event()
+    sending = asyncio.create_task(s.send("for A"))
+    while not fake_client.instances:
+        await asyncio.sleep(0.01)
+    await s.close()  # another project opened
+    gate.set()
+    with pytest.raises(AgentClosed):
+        await sending
+    late = fake_client.instances[-1]
+    assert late.queries == [] and not late.connected and s.client is None and not s.running
+    assert events == []
+
+
+async def test_a_session_closed_while_the_message_starts_sends_nothing(project, fake_client):
+    """Review 2026-12-05 #5: closed between the connect and the query."""
+
+    s = None
+    after_close = []
+
+    async def emit(ev):
+        if s.client is None:
+            after_close.append(ev)
+        if ev.get("kind") == "item":
+            await s.close()
+
+    async def ask(name, tinput, tid):
+        return False, "no"
+
+    s = AgentSession(project, emit, ask, None, [], env={}, client_factory=fake_client)
+    with pytest.raises(AgentClosed):
+        await s.send("for A")
+    assert fake_client.instances[-1].queries == [] and not s.running
+    assert after_close == []  # no turn start in the chat for a turn that never runs

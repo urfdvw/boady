@@ -131,6 +131,11 @@ class AgentBusy(RuntimeError):
     """A message arrived while a turn runs or starts."""
 
 
+class AgentClosed(RuntimeError):
+    """The session was closed (another project opened) while a message was starting: the
+    message is dropped and a client that connected late is shut again (review 2026-12-05 #5)."""
+
+
 class AgentSession:
     def __init__(
         self,
@@ -164,6 +169,7 @@ class AgentSession:
         self._reader: asyncio.Task | None = None
         self._lock = asyncio.Lock()
         self._starting = False
+        self._gen = 0  # increased by close(): a connect or send started before is stale
         self._client_prompt: Any = None  # system prompt the current client was started with
         self.on_turn_end: Callable[[], Awaitable[None]] | None = None
         self.on_tool_result: Callable[[], Awaitable[None]] | None = None
@@ -237,13 +243,21 @@ class AgentSession:
                     return
                 await self.close()
                 opts = self.build_options()  # the transcript may exist now: resume it
+            gen = self._gen
             client = self.client_factory(opts)
             await client.connect()
+            if gen != self._gen:  # closed while connecting: this client is nobody's
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
+                raise AgentClosed("agent_closed")
             self.client = client
             self._client_prompt = (opts.system_prompt, dict(opts.env))
             self._reader = asyncio.create_task(self._read_loop())
 
     async def close(self) -> None:
+        self._gen += 1
         client, self.client = self.client, None
         if self._reader:
             self._reader.cancel()
@@ -263,14 +277,26 @@ class AgentSession:
         self._starting = True
         try:
             await self.connect()
+            gen = self._gen
+
+            def live() -> None:
+                if gen != self._gen or self.client is None:
+                    raise AgentClosed("agent_closed")
+
+            live()
             item = {"id": _new_id(), "kind": "user", "text": text}
             self.items.append(item)
             self.running = True
             self.partial = ""
             await self.emit({"kind": "item", "item": item})
+            live()
             await self.emit({"kind": "turn_start"})
+            live()
             assert self.client is not None
             await self.client.query(text)
+        except AgentClosed:
+            self.running = False
+            raise
         finally:
             self._starting = False
 
