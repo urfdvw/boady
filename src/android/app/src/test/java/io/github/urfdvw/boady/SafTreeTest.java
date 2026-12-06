@@ -17,7 +17,7 @@ import org.junit.Test;
 
 public class SafTreeTest {
     /** An in-memory provider that behaves like Android's FileSystemProvider: deleting a folder deletes everything in it. */
-    static final class MemDocs implements SafTree.Docs {
+    static class MemDocs implements SafTree.Docs {
         final Map<String, String> parent = new HashMap<>();
         final Map<String, String> name = new HashMap<>();
         final Map<String, byte[]> data = new HashMap<>(); // files only
@@ -39,7 +39,7 @@ public class SafTreeTest {
         }
 
         @Override
-        public List<SafTree.Doc> children(String dirId) {
+        public List<SafTree.Doc> children(String dirId) throws IOException {
             List<SafTree.Doc> out = new ArrayList<>();
             for (Map.Entry<String, String> e : parent.entrySet()) {
                 if (e.getValue().equals(dirId)) out.add(new SafTree.Doc(e.getKey(), name.get(e.getKey()), dirs.contains(e.getKey())));
@@ -60,7 +60,7 @@ public class SafTreeTest {
         }
 
         @Override
-        public void delete(String id) {
+        public void delete(String id) throws IOException {
             for (SafTree.Doc c : children(id)) delete(c.id); // recursive, like the real provider
             parent.remove(id);
             name.remove(id);

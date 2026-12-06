@@ -104,6 +104,19 @@ final class Saf {
         return false;
     }
 
+    /**
+     * The children in a query's answer (document id, name, MIME type). No cursor means the
+     * provider did not answer (the drive went away, the grant was lost): that is an error, not
+     * an empty folder, or a folder with files would pass as empty and be removed, and a read of
+     * the board would miss files (review 2026-12-05 #4, P1).
+     */
+    static List<SafTree.Doc> rows(Cursor c, String dirId) throws IOException {
+        if (c == null) throw new IOException("NotReadableError: could not list " + dirId + " on the drive");
+        List<SafTree.Doc> out = new ArrayList<>();
+        while (c.moveToNext()) out.add(new SafTree.Doc(c.getString(0), c.getString(1), Document.MIME_TYPE_DIR.equals(c.getString(2))));
+        return out;
+    }
+
     /** The documents of one tree through DocumentsContract. */
     private static final class ContentDocs implements SafTree.Docs {
         private final ContentResolver cr;
@@ -119,13 +132,11 @@ final class Saf {
         }
 
         @Override
-        public List<SafTree.Doc> children(String dirId) {
-            List<SafTree.Doc> out = new ArrayList<>();
+        public List<SafTree.Doc> children(String dirId) throws IOException {
             String[] cols = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE};
             try (Cursor c = cr.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, dirId), cols, null, null, null)) {
-                while (c != null && c.moveToNext()) out.add(new SafTree.Doc(c.getString(0), c.getString(1), Document.MIME_TYPE_DIR.equals(c.getString(2))));
+                return rows(c, dirId);
             }
-            return out;
         }
 
         @Override
