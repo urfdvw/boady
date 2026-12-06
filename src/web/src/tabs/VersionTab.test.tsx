@@ -3,7 +3,9 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
-import type { Backend } from "../backend";
+import type { Connection, Hardware } from "../adapters/types";
+import { Backend } from "../backend";
+import { addWriter } from "../state/drafts";
 import { I18nContext, translate } from "../i18n";
 import { VersionTab } from "./VersionTab";
 
@@ -102,6 +104,40 @@ it("pushes earlier commits when there is nothing to commit (code review #6)", as
   await act(async () => push.click());
   expect(calls).toEqual([["git.commit_push", { message: "" }]]);
   expect(host.textContent).toContain("Pushed.");
+  act(() => root.unmount());
+  host.remove();
+});
+
+it("with the real Backend: a commit that waited names the project it was asked for, not the one opened meanwhile (review 2026-12-05 #4)", async () => {
+  const sent: any[] = [];
+  const conn: Connection = { onMessage: () => {}, onOpen: () => {}, onClose: () => {}, open() { this.onOpen(); }, close() {}, send: (m: object) => void sent.push(m) } as any;
+  const hw: Hardware = { caps: { serial: false, msc: false }, mode: "browser", handle: async () => ({}) } as any;
+  const backend = new Backend(conn, hw, "token");
+  backend.start();
+  const state = (project: string) =>
+    conn.onMessage({ type: "state", project: { id: project }, device: {}, serial: { lock: {} }, git: { status: [{ path: "src/a.py", status: "modified" }], log: [], remotes: [] } });
+  conn.onMessage({ type: "hello.ok" });
+  state("vt-real-a");
+  let release!: () => void;
+  const off = addWriter("vt-real-a", () => new Promise<void>((r) => (release = r))); // A's editor is still writing
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  act(() =>
+    root.render(
+      <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+        <VersionTab backend={backend} />
+      </I18nContext.Provider>,
+    ),
+  );
+  const clicked = act(async () => ([...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Commit") as HTMLElement).click());
+  await act(async () => new Promise((r) => setTimeout(r, 10)));
+  state("vt-real-b"); // B opened while the commit waited
+  release();
+  await clicked;
+  const commit = sent.find((m) => m.type === "action" && m.action === "git.commit_push");
+  expect(commit?.params.project).toBe("vt-real-a"); // the backend refuses it: project_changed
+  off();
   act(() => root.unmount());
   host.remove();
 });

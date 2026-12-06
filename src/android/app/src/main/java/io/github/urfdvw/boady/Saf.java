@@ -117,14 +117,25 @@ final class Saf {
         return out;
     }
 
+    /** How children are asked for (the content resolver; a stand-in in tests). */
+    interface Query {
+        Cursor children(Uri uri, String[] cols);
+    }
+
     /** The documents of one tree through DocumentsContract. */
-    private static final class ContentDocs implements SafTree.Docs {
+    static final class ContentDocs implements SafTree.Docs {
         private final ContentResolver cr;
         private final Uri tree;
+        private final Query query;
 
         ContentDocs(ContentResolver cr, Uri tree) {
+            this(cr, tree, (uri, cols) -> cr.query(uri, cols, null, null, null));
+        }
+
+        ContentDocs(ContentResolver cr, Uri tree, Query query) {
             this.cr = cr;
             this.tree = tree;
+            this.query = query;
         }
 
         private Uri uri(String id) {
@@ -134,7 +145,7 @@ final class Saf {
         @Override
         public List<SafTree.Doc> children(String dirId) throws IOException {
             String[] cols = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE};
-            try (Cursor c = cr.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, dirId), cols, null, null, null)) {
+            try (Cursor c = query.children(DocumentsContract.buildChildDocumentsUriUsingTree(tree, dirId), cols)) {
                 return rows(c, dirId);
             }
         }

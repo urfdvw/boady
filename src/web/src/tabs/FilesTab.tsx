@@ -126,7 +126,10 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
           saver.current = null;
           setText("");
           live.current.text = "";
-          if (draft !== null) setKept(draft); // shown to copy until discarded (#73)
+          if (draft !== null) {
+            keptRef.current = draft; // also for the commit check of a tab already closed
+            setKept(draft); // shown to copy until discarded (#73)
+          }
           return;
         }
         const disk = f.text;
@@ -187,9 +190,16 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
           })
         : Promise.resolve();
       const last = async () => {
-        if (unsettled) throw new Error(unsettled);
         await job;
         if (s?.dirty) throw new Error(s.error || "write_pending");
+        if (!unsettled) return;
+        // a restore still on its way when the tab closed goes on: it writes the draft over the
+        // version it was typed on, or leaves it in conflict or kept; the check follows it
+        await restoreP.current;
+        const late = saver.current;
+        if (late && late !== s) await late.settle();
+        const why = hold();
+        if (why) throw new Error(why);
       };
       setLeftover(pid, last);
       if (!unsettled)

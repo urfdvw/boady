@@ -1138,3 +1138,54 @@ it("once the draft is settled (here: the disk version chosen) the commit goes ah
   await commit();
   expect(commits).toEqual(["v1"]);
 });
+
+for (const [outcome, expected] of [
+  ["written over its base", ["typed before"]],
+  ["in conflict: the file changed outside", []],
+  ["kept: the file is binary now", []],
+] as const) {
+  it(`a tab closed while its draft is restored: the commit follows the restore (${outcome})`, async () => {
+    const disk = { text: "v1" };
+    const pid = `files-commit-h-${outcome.length}`;
+    const b = fake(pid, disk);
+    (b.state as any).git = { status: [{ path: "src/code.py", status: "modified" }], log: [], remotes: [] };
+    const commits: string[] = [];
+    const action = b.action;
+    (b as any).action = async (name: string, p: any) => {
+      if (name === "git.commit_push") return commits.push(disk.text), { hash: "h", message: "m", pushed: false };
+      return action(name, p);
+    };
+    let open!: () => void;
+    b.readGate = new Promise<void>((r) => (open = r));
+    setOpen(pid, { path: "src/code.py", file: { text: "v1" }, text: "typed before", saved: "v1" });
+    const mount = (el: () => any) => {
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const root = createRoot(host);
+      act(() =>
+        root.render(
+          <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+            {el()}
+          </I18nContext.Provider>,
+        ),
+      );
+      return () => {
+        act(() => root.unmount());
+        host.remove();
+      };
+    };
+    const closeFiles = mount(() => <FilesTab backend={b as unknown as Backend} landscape />);
+    await act(async () => sleep(10)); // its restore reads the disk
+    closeFiles(); // closed before the disk answered
+    if (outcome.startsWith("in conflict")) disk.text = "changed outside";
+    if (outcome.startsWith("kept")) b.binary = true;
+    roots.push(mount(() => <VersionTab backend={b as unknown as Backend} />));
+    open(); // the disk answers now
+    const commitNow = () =>
+      act(async () => ([...document.querySelectorAll(".version button")].find((x) => x.textContent?.trim() === "Commit") as HTMLElement).click());
+    await commitNow();
+    await act(async () => sleep(10));
+    expect(commits).toEqual(expected);
+    if (!expected.length) expect(document.body.textContent).toContain(translate("en", "err.edits_not_written"));
+  });
+}
