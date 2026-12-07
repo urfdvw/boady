@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import http.client
 import io
 import ipaddress
 import json
@@ -92,13 +93,48 @@ def _resolve(host: str, port: int) -> list[str]:
     return [i[4][0] for i in socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)]
 
 
+def _public(host: str, port: int, what: str) -> list[str]:
+    addrs = _resolve(host, port)
+    for addr in addrs:
+        if not ipaddress.ip_address(addr.split("%")[0]).is_global:
+            raise CommandError(f"{host} is not a public address ({addr}): {what}")
+    return addrs
+
+
 def _check_url(url: str) -> None:
     u = urllib.parse.urlsplit(url)
     if u.scheme != "https" or not u.hostname:
         raise CommandError(f"only https downloads are installed: {url}")
-    for addr in _resolve(u.hostname, u.port or 443):
-        if not ipaddress.ip_address(addr.split("%")[0]).is_global:
-            raise CommandError(f"{u.hostname} is not a public address ({addr}): {url}")
+    _public(u.hostname, u.port or 443, url)
+
+
+class _PublicHTTPSConnection(http.client.HTTPSConnection):
+    """Resolves the host once when connecting, refuses any address that is not public and
+    connects to an address it checked: a second DNS answer between the URL check and the
+    connection (rebinding to the loopback or the local network) is never used (review
+    2026-12-06 round 4 #6). TLS still verifies the host name. Through a proxy the proxy
+    connects; the URL check is all that applies then."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = self._connect_checked
+
+    def _connect_checked(self, address: tuple[str, int], timeout: Any = None, source_address: Any = None) -> socket.socket:
+        if self._tunnel_host:  # address is the proxy's
+            return socket.create_connection(address, timeout, source_address)
+        host, port = address
+        err: OSError | None = None
+        for addr in _public(host, port, f"https://{host}"):
+            try:
+                return socket.create_connection((addr, port), timeout, source_address)
+            except OSError as e:
+                err = e
+        raise err or OSError(f"could not connect to {host}")
+
+
+class _PublicHTTPS(urllib.request.HTTPSHandler):
+    def https_open(self, req):  # type: ignore[no-untyped-def]
+        return self.do_open(_PublicHTTPSConnection, req, context=self._context)
 
 
 class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
@@ -108,7 +144,7 @@ class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _open(url: str) -> Any:
-    return urllib.request.build_opener(_CheckedRedirect).open(url, timeout=60)
+    return urllib.request.build_opener(_CheckedRedirect, _PublicHTTPS).open(url, timeout=60)
 
 
 def _fetch(url: str, *args: Any, **kwargs: Any) -> Any:

@@ -1,4 +1,5 @@
 import sys
+import ipaddress
 import textwrap
 import urllib.request
 
@@ -284,3 +285,39 @@ def test_lib_check_stops_at_a_folder_it_cannot_read(tmp_path, monkeypatch):
     with pytest.raises(libraries.LibraryError, match="src_unreadable"):
         libraries._check_lib(src)
 
+
+
+@pytest.mark.parametrize("second", ["127.0.0.1", "10.0.0.5", "93.184.215.14"])
+def test_mip_downloads_connect_only_to_the_public_address_that_was_checked(monkeypatch, second):
+    """Review 2026-12-06 round 4 #6: the name is checked when it is resolved for the connection
+    itself, so a second DNS answer (rebinding to the loopback or the local network) is never
+    connected to; a public answer is connected to by address."""
+    import socket as socket_mod
+
+    from boady import mip_mirror
+
+    answers = iter(["93.184.215.14"])
+
+    def getaddrinfo(host, port, *a, **k):
+        try:
+            socket_mod.inet_aton(host)
+            ip = host  # an address literal resolves to itself
+        except OSError:
+            ip = next(answers, second)  # first answer public, every later one `second`
+        return [(socket_mod.AF_INET, socket_mod.SOCK_STREAM, 6, "", (ip, port))]
+
+    tried: list[str] = []
+
+    def create_connection(address, *a, **k):
+        tried.extend(i[4][0] for i in socket_mod.getaddrinfo(address[0], address[1]))
+        raise ConnectionRefusedError("test: no network")
+
+    monkeypatch.setattr(socket_mod, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket_mod, "create_connection", create_connection)
+    with pytest.raises(Exception) as e:
+        mip_mirror._fetch("https://pkg.example/package.json")
+    assert all(ipaddress.ip_address(ip).is_global for ip in tried), tried
+    if second == "93.184.215.14":
+        assert tried == ["93.184.215.14"]
+    else:
+        assert tried == [] and "not a public address" in str(e.value)
