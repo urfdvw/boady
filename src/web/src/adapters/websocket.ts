@@ -46,8 +46,13 @@ export class WebSocketConnection implements Connection {
   close(): void {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
-    this.ws?.close();
+    const ws = this.ws;
     this.ws = null;
+    if (!ws) return;
+    ws.close();
+    // its close event comes later and is then ignored (it is no longer this.ws): report the
+    // close now, so what waits on this connection fails (review 2026-12-06 round 3 #5)
+    this.onClose();
   }
 
   send(msg: object): void {
