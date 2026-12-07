@@ -76,6 +76,42 @@ def test_diff_text_binary_and_one_sided(tmp_path):
     assert m.diff(src, "code.py") == ""
 
 
+@pytest.mark.parametrize(
+    "board,local",
+    [
+        (b"print(1)", b"print(2)"),  # neither ends with a newline
+        (b"print(1)\n", b"print(2)"),
+        (b"print(1)", b"print(2)\n"),
+        (b"a\nb", b"a\nb\n"),  # only the newline at the end differs
+        (b"a\nb", b"x\na\nb"),  # the last line is context
+        (b"keep", None),  # deleted locally
+        (None, b"new"),  # only local
+    ],
+)
+def test_diff_of_a_last_line_without_newline_is_shown_as_git_does(tmp_path, board, local):
+    """Review 2026-12-06 round 3 #11: a last line without a newline gets its own line and
+    git's marker, so a removed and an added line never run together ("-print(1)+print(2)")."""
+    import subprocess
+
+    m, src = mirror(tmp_path)
+    m.replace_all({"code.py": board} if board is not None else {}, "U")
+    if local is not None:
+        (src / "code.py").write_bytes(local)
+    d = m.diff(src, "code.py")
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.write_bytes(board or b"")
+    b.write_bytes(local or b"")
+    git = subprocess.run(
+        ["git", "diff", "--no-index", "--no-color", "-U3", str(a if board is not None else "/dev/null"), str(b if local is not None else "/dev/null")],
+        capture_output=True,
+        text=True,
+    ).stdout
+    hunks = lambda s: s[s.index("@@") :]
+    assert hunks(d) == hunks(git)
+    for line in d.splitlines():
+        assert not (line.startswith("-") and "+" in line[1:] and not line.startswith("---")), line
+
+
 def test_apply_written_keeps_the_trust_flag_and_set_complete_changes_it(tmp_path):
     m, _ = mirror(tmp_path)
     m.replace_all({"a.py": b"1"}, "U")

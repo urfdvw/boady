@@ -175,7 +175,13 @@ class Mirror:
             return f"Binary files board/{rel} and local/{rel} differ\n"
         fa = f"board/{rel}" if board is not None else "/dev/null"
         fb = f"local/{rel}" if local is not None else "/dev/null"
-        return "".join(difflib.unified_diff(a.splitlines(True), b.splitlines(True), fa, fb))[:max_chars]
+        # a last line without a newline ends here too, with git's marker: a removed and an
+        # added line never run together (review 2026-12-06 round 3 #11)
+        out = (
+            line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+            for line in difflib.unified_diff(a.splitlines(True), b.splitlines(True), fa, fb)
+        )
+        return "".join(out)[:max_chars]
 
     # ---- discard: the mirror overwrites local ---------------------------------
     def discard(self, src: Path, paths: list[str]) -> dict[str, list[str]]:
