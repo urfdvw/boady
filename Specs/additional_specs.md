@@ -236,6 +236,19 @@ Phase 1 does not depend on any pre-check result (desktop, no hardware), so it wa
 - *Serial read `tail` (D6 `read_repl` / `read_data`):* `tail=0` returns nothing and the cursor at the end of the stream, with or without a newline at the end and when nothing was received, so the next output is read whole (it was one byte past the end) (review 2026-12-06 #2, second round).
 - *Chat and project switches (amends D4):* a message, or a project's start, whose session is closed (another project opened) at any point before its query — waiting for another connect, for the old client to disconnect, or for the new one — is dropped silently: a client that connected late is shut again, and nothing reaches the chat of the project open now; a start that fails after the switch is not reported there either.
 
+**D68 — Fixes from the whole-repository review of 2026-12-06 (at `8242e03`).** Behaviour rules that changed or were made explicit:
+- *Drive sync (amends D60):* a read or save over the CIRCUITPY drive uses the drive handle whose `boot_out.txt` was checked for the board, to the end; choosing another drive meanwhile does not redirect it.
+- *Files tab delete (amends D56):* a delete that fails gives the open file its autosave back and writes what was typed meanwhile; nothing is written while the delete is on its way.
+- *Agent serial writes (amends D8):* a write whose board was unplugged and another connected while it waited for the lock is refused (`board_changed`), nothing is sent.
+- *Raw REPL (amends D26):* a Stop that arrives while the last bytes of a command go out cancels it: the Ctrl-D that runs it is not sent.
+- *Page connection (amends D6):* when the page closes its own connection (reconnect, new pairing code, replaced by another window, refused token) everything waiting on it fails at once (`disconnected`), as for a lost connection.
+- *Device tab Save all (amends D57, with D67):* waits for the Files tab's writes and is refused with `edits_not_written` while an edit could not be written, like a commit; it names the project it was asked for.
+- *Library tab:* the outcome of an install, update or uninstall (done, or its error) stays on screen after the list is read again.
+- *Plot (spec「绘图」, tab 5):* a line longer than 4096 characters is dropped up to its line break and never plotted, so output without line breaks keeps the buffer bounded.
+- *Virtual board pins (amends D59):* the Emulator tab starts from the last GPIO levels the worker reported, also those sent while a new board's first image was saved.
+- *Board listing over serial (amends D26):* names are printed as Python bytes and decoded on the page, so any name the board's filesystem allows (line breaks, quotes, non-ASCII on MicroPython's littlefs) lists and reads back; CircuitPython's FAT drive refuses quotes and control characters itself.
+- *Board diff (amends D53):* a last line without a newline ends with git's `\ No newline at end of file` marker, as `git diff` shows it.
+
 ## Open items for Master (verification and confirmation)
 
 Everything that so far could only be checked by Master, in one place (collected 2026-12-03 from every report). Detailed steps are in the checklists below; items without a checklist have their steps here.
