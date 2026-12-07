@@ -5,7 +5,7 @@
  * is kept (the editor's write lands last).
  */
 import { EditorView } from "codemirror";
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import type { Backend } from "../backend";
@@ -66,17 +66,17 @@ function fake(projectId: string, disk: { text: string }) {
 const roots: (() => void)[] = [];
 afterEach(() => roots.splice(0).forEach((f) => f()));
 
-function render(b: unknown, landscape = true) {
+/** ``strict``: inside React's StrictMode, as the app's entry renders it (development). */
+function render(b: unknown, landscape = true, strict = false) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
-  act(() =>
-    root.render(
-      <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
-        <FilesTab backend={b as Backend} landscape={landscape} />
-      </I18nContext.Provider>,
-    ),
+  const tab = (
+    <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+      <FilesTab backend={b as Backend} landscape={landscape} />
+    </I18nContext.Provider>
   );
+  act(() => root.render(strict ? <StrictMode>{tab}</StrictMode> : tab));
   roots.push(() => {
     act(() => root.unmount());
     host.remove();
@@ -1285,10 +1285,16 @@ it("a tab opened again while the closed tab's last write is on its way reads the
   third.close();
 });
 
-for (const when of ["after the failed delete", "while the delete is on its way"]) {
-  it(`a delete that fails keeps writing the file: typing ${when} is written (review 2026-12-06 round 3 #2)`, async () => {
+for (const [when, strict] of [
+  ["after the failed delete", false],
+  ["while the delete is on its way", false],
+  // StrictMode runs the tab's cleanup once after mounting: the tab is still open (review 2026-12-07 #2)
+  ["after the failed delete", true],
+  ["while the delete is on its way", true],
+] as const) {
+  it(`a delete that fails keeps writing the file: typing ${when} is written${strict ? " (StrictMode)" : ""} (review 2026-12-06 round 3 #2)`, async () => {
     const disk = { text: "v1" };
-    const b = fake(`files-del-fail-${when.length}`, disk);
+    const b = fake(`files-del-fail-${when.length}-${strict}`, disk);
     let fail!: () => void;
     const action = b.action;
     b.action = async (name: string, p: any) => {
@@ -1298,7 +1304,7 @@ for (const when of ["after the failed delete", "while the delete is on its way"]
       }
       return action(name, p);
     };
-    const host = render(b);
+    const host = render(b, true, strict);
     await click(host, "code.py");
     const confirm = window.confirm;
     window.confirm = () => true;

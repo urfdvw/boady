@@ -161,6 +161,9 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   // closing the tab writes what is still pending; once written, the stored copy is no draft.
   // A commit waits for the open file's writes, also for this last one (review 2026-12-05 #3).
   useEffect(() => {
+    // set again on every setup: React's StrictMode (development) runs the cleanup once right
+    // after mounting, and the tab stays open (review 2026-12-07 #2)
+    mounted.current = true;
     // the draft a closed tab could not write is this tab's now: its restore writes it or keeps it
     const before = leftover(projectId);
     setLeftover(projectId, null);
