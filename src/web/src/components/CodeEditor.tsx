@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { EditorView, basicSetup } from "codemirror";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { python } from "@codemirror/lang-python";
 import { oneDark } from "@codemirror/theme-one-dark";
 
@@ -8,7 +8,11 @@ interface Props {
   path: string;
   value: string;
   onChange(text: string): void;
+  /** Shown but not editable (while the file is being deleted). */
+  readOnly?: boolean;
 }
+
+const lock = (readOnly: boolean) => [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
 
 /** The smallest single replacement turning ``a`` into ``b`` (common prefix and suffix kept). */
 export function minimalChange(a: string, b: string): { from: number; to: number; insert: string } {
@@ -23,9 +27,10 @@ export function minimalChange(a: string, b: string): { from: number; to: number;
 const dark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches;
 
 /** CodeMirror 6 editor; Python highlighting for .py files. */
-export function CodeEditor({ path, value, onChange }: Props) {
+export function CodeEditor({ path, value, onChange, readOnly = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const locked = useRef(new Compartment()).current;
   const changeRef = useRef(onChange);
   changeRef.current = onChange;
 
@@ -34,6 +39,7 @@ export function CodeEditor({ path, value, onChange }: Props) {
     const extensions = [
       basicSetup,
       EditorView.lineWrapping,
+      locked.of(lock(readOnly)),
       EditorView.updateListener.of((u) => {
         if (u.docChanged) changeRef.current(u.state.doc.toString());
       }),
@@ -46,6 +52,10 @@ export function CodeEditor({ path, value, onChange }: Props) {
     // re-create only when the file changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: locked.reconfigure(lock(readOnly)) });
+  }, [readOnly, locked]);
 
   useEffect(() => {
     const v = view.current;
