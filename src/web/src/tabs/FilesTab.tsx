@@ -105,6 +105,9 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   // false once the tab is closed: an answer that comes later (a failed delete) leaves the file
   // to the tab opened since (review 2026-12-06 round 4 #1)
   const mounted = useRef(true);
+  // a delete on its way and the version on disk under it: typing meanwhile is a draft over that
+  // version, kept in the store when the tab closes (review 2026-12-07 #1)
+  const deleting = useRef<{ base: string; done: Promise<unknown> } | null>(null);
   /** Why the open file may not be left yet, or null. */
   const hold = (): string | null => {
     const p = live.current.path;
@@ -187,6 +190,18 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
       const s = saver.current;
       const pid = storedFor.current;
       s?.dispose();
+      const del = deleting.current;
+      if (!s && del) {
+        // closed while its file is being deleted: a tab opened again reads the file once the
+        // delete is settled, and restores what was typed meanwhile (stored as a draft); until
+        // then commits are refused
+        setLeftover(pid, async () => {
+          await del.done.catch(() => {});
+          const cur = getOpen(pid);
+          if (cur && cur.text !== cur.saved) throw new Error(t("files.draftRestoreFirst", { path: cur.path }));
+        });
+        return;
+      }
       if (!s && !unsettled) return;
       // no retry from here: a draft is written only by a Files tab, over the version it was
       // typed on (#59); until then commits are refused
@@ -221,7 +236,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   useEffect(() => {
     if (restoring) return; // the stored copy (and its draft) stays as it is until the disk is read
     storedFor.current = projectId;
-    setOpen(projectId, path && file ? { path, file, text, saved: saver.current?.written ?? text, ...(kept !== null ? { kept } : {}) } : null);
+    setOpen(projectId, path && file ? { path, file, text, saved: saver.current?.written ?? deleting.current?.base ?? text, ...(kept !== null ? { kept } : {}) } : null);
   });
 
   const read = async (p: string, opening: boolean) => {
@@ -445,8 +460,10 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
       const s = saver.current;
       s?.dispose();
       saver.current = null;
+      const done = call("file.delete", { path: p });
+      if (s) deleting.current = { base: s.written, done };
       try {
-        await call("file.delete", { path: p });
+        await done;
       } catch (e) {
         // the file is still there: the editor writes it again, also what was typed meanwhile
         // (review 2026-12-06 round 3 #2)
@@ -456,6 +473,8 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
           setTick((n) => n + 1);
         }
         throw e;
+      } finally {
+        if (deleting.current?.done === done) deleting.current = null;
       }
     });
   const rename = async (p: string) => {

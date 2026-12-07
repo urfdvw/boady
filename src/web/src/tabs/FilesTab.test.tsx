@@ -10,7 +10,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import type { Backend } from "../backend";
 import { I18nContext, translate } from "../i18n";
-import { getOpen, isDirty, setOpen } from "../state/drafts";
+import { getOpen, isDirty, setOpen, settleWrites } from "../state/drafts";
 import { FilesTab } from "./FilesTab";
 import { VersionTab } from "./VersionTab";
 
@@ -1326,15 +1326,17 @@ for (const [when, strict] of [
   });
 }
 
-it("a delete that fails after its tab was closed writes nothing: the edits of a tab opened again stay (review 2026-12-06 round 4 #1)", async () => {
+/** A tab whose delete is on its way: typing, closing it, and a delete that fails later. */
+function deleteSetup(id: string) {
   const disk = { text: "v1" };
-  const b = fake("files-del-late", disk);
-  let fail!: () => void;
+  const b = fake(id, disk);
+  let settle!: (ok: boolean) => void;
   const action = b.action;
   b.action = async (name: string, p: any) => {
     if (name === "file.delete") {
-      await new Promise<void>((r) => (fail = r));
-      throw new Error("PermissionError: read-only");
+      if (!(await new Promise<boolean>((r) => (settle = r)))) throw new Error("PermissionError: read-only");
+      b.state.tree = b.state.tree.filter((e: { path: string }) => e.path !== p.path);
+      return {};
     }
     return action(name, p);
   };
@@ -1357,27 +1359,67 @@ it("a delete that fails after its tab was closed writes nothing: the edits of a 
       },
     };
   };
-  const first = mount();
-  await click(first.host, "code.py");
-  const confirm = window.confirm;
-  window.confirm = () => true;
-  try {
-    await act(async () => (first.host.querySelector(`button[title="${translate("en", "files.delete")}"]`) as HTMLElement).click());
-  } finally {
-    window.confirm = confirm;
-  }
-  await act(async () => sleep(10));
-  await typeEnd(first.host, " old");
-  first.close(); // while the delete is on its way
-  const again = mount();
-  for (let i = 0; i < 50 && editorText(again.host) === null; i++) await act(async () => sleep(10));
-  if (editorText(again.host) === null) await click(again.host, "code.py");
-  await typeEnd(again.host, " NEW");
-  await act(async () => sleep(500)); // written
-  const latest = editorText(again.host)!;
-  expect(disk.text).toBe(latest);
-  await act(async () => fail()); // the old delete fails now
+  /** Opens code.py, deletes it, types " old" while the delete is on its way, closes the tab. */
+  const typeAndClose = async () => {
+    const first = mount();
+    await click(first.host, "code.py");
+    const confirm = window.confirm;
+    window.confirm = () => true;
+    try {
+      await act(async () => (first.host.querySelector(`button[title="${translate("en", "files.delete")}"]`) as HTMLElement).click());
+    } finally {
+      window.confirm = confirm;
+    }
+    await act(async () => sleep(10));
+    await typeEnd(first.host, " old");
+    first.close();
+  };
+  return { disk, b, mount, typeAndClose, fail: () => act(async () => settle(false)), succeed: () => act(async () => settle(true)) };
+}
+
+it("typing while a delete is on its way survives closing the tab: a delete that fails gives it back (review 2026-12-07 #1)", async () => {
+  const { disk, b, mount, typeAndClose, fail } = deleteSetup("files-del-closed");
+  await typeAndClose();
+  await fail();
   await act(async () => sleep(500));
-  expect(disk.text).toBe(latest);
+  expect(disk.text).toBe("v1"); // the closed tab writes nothing
+  expect(b.writes).toEqual([]);
+  // not on disk yet: a commit is refused until a Files tab takes the draft over
+  await expect(settleWrites("files-del-closed")).rejects.toThrow(/code\.py/);
+  const again = mount();
+  for (let i = 0; i < 50 && editorText(again.host) !== "v1 old"; i++) await act(async () => sleep(10));
+  expect(editorText(again.host)).toBe("v1 old");
+  await act(async () => sleep(500));
+  expect(disk.text).toBe("v1 old"); // written over the version it was typed on
+  await settleWrites("files-del-closed");
+  again.close();
+});
+
+it("typing while a delete is on its way that succeeds after the tab closed is kept to copy (review 2026-12-07 #1)", async () => {
+  const { b, mount, typeAndClose, succeed } = deleteSetup("files-del-gone");
+  await typeAndClose();
+  await succeed();
+  const again = mount();
+  await act(async () => sleep(50));
+  expect(again.host.querySelector(".kept-draft pre")?.textContent).toBe("v1 old");
+  expect(again.host.textContent).toContain(translate("en", "files.gone", { path: "src/code.py" }));
+  expect(b.writes).toEqual([]); // the deleted file is not brought back
+  again.close();
+});
+
+it("a tab opened again while the closed tab's delete is on its way waits for it; the old tab writes nothing (review 2026-12-06 round 4 #1, 2026-12-07 #1)", async () => {
+  const { disk, b, mount, typeAndClose, fail } = deleteSetup("files-del-late");
+  await typeAndClose();
+  const again = mount();
+  await act(async () => sleep(500));
+  expect(editorText(again.host)).toBeNull(); // nothing read or written while the delete is on its way
+  expect(b.writes).toEqual([]);
+  await fail(); // the old delete fails now
+  for (let i = 0; i < 50 && editorText(again.host) !== "v1 old"; i++) await act(async () => sleep(10));
+  expect(editorText(again.host)).toBe("v1 old");
+  await typeEnd(again.host, " NEW");
+  await act(async () => sleep(600));
+  expect(disk.text).toBe("v1 old NEW");
+  expect(b.writes).toEqual(["v1 old NEW"]); // only the open tab writes
   again.close();
 });
