@@ -48,8 +48,11 @@ async def run(
         out, err = await asyncio.wait_for(
             p.communicate(stdin.encode() if stdin is not None else None), timeout
         )
-    except asyncio.TimeoutError:
-        p.kill()
+    except BaseException:
+        # timed out or cancelled (a library install whose task was cancelled): the process
+        # stops too, or it goes on changing the project (review 2026-12-07 round 2 #4)
+        if p.returncode is None:
+            p.kill()
         await p.wait()
         raise
     res = ProcResult(p.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace"))
