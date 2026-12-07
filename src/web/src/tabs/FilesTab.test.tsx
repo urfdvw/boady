@@ -1284,3 +1284,38 @@ it("a tab opened again while the closed tab's last write is on its way reads the
   expect(editorText(third.host)).toBe("v1 A NEW");
   third.close();
 });
+
+for (const when of ["after the failed delete", "while the delete is on its way"]) {
+  it(`a delete that fails keeps writing the file: typing ${when} is written (review 2026-12-06 round 3 #2)`, async () => {
+    const disk = { text: "v1" };
+    const b = fake(`files-del-fail-${when.length}`, disk);
+    let fail!: () => void;
+    const action = b.action;
+    b.action = async (name: string, p: any) => {
+      if (name === "file.delete") {
+        await new Promise<void>((r) => (fail = r));
+        throw new Error("PermissionError: read-only");
+      }
+      return action(name, p);
+    };
+    const host = render(b);
+    await click(host, "code.py");
+    const confirm = window.confirm;
+    window.confirm = () => true;
+    try {
+      await act(async () => (host.querySelector(`button[title="${translate("en", "files.delete")}"]`) as HTMLElement).click());
+    } finally {
+      window.confirm = confirm;
+    }
+    await act(async () => sleep(10));
+    if (when.startsWith("while")) await typeEnd(host, " NEW");
+    await act(async () => fail());
+    await act(async () => sleep(10));
+    if (when.startsWith("after")) await typeEnd(host, " NEW");
+    await act(async () => sleep(500)); // longer than the autosave delay
+    expect(disk.text).toBe("v1 NEW");
+    await click(host, "other.py");
+    await click(host, "code.py");
+    expect(editorText(host)).toBe("v1 NEW");
+  });
+}

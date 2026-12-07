@@ -434,9 +434,22 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     !(await leavesHeld()) &&
     window.confirm(t("files.confirmDelete", { path: p })) &&
     run("delete", async () => {
-      saver.current?.dispose();
+      // nothing is written while the delete is on its way (it would bring the file back)
+      const s = saver.current;
+      s?.dispose();
       saver.current = null;
-      await call("file.delete", { path: p });
+      try {
+        await call("file.delete", { path: p });
+      } catch (e) {
+        // the file is still there: the editor writes it again, also what was typed meanwhile
+        // (review 2026-12-06 round 3 #2)
+        if (s && !saver.current && live.current.path === p) {
+          saver.current = s;
+          s.edit(live.current.text);
+          setTick((n) => n + 1);
+        }
+        throw e;
+      }
     });
   const rename = async (p: string) => {
     if (await leavesHeld()) return;
