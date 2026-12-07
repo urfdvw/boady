@@ -72,7 +72,7 @@ describe("list skip", () => {
     let code = "";
     const { r } = await session((c) => {
       code = c;
-      return ["F 3 /main.py\r\n", ""];
+      return ["F 3 b'/main.py'\r\n", ""];
     });
     expect(await listFiles(r, ["/rom"])).toEqual([{ path: "main.py", size: 3 }]);
     expect(code).toContain("_bs=('/rom',)");

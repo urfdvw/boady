@@ -281,6 +281,26 @@ for (const runtime of ["micropython", "circuitpython"] as const) {
       await apply({}, ["dir/x.py"]);
     }, 240000);
 
+    it("file names with a line break, quotes or non-ASCII letters list and read back (review 2026-12-06 round 3 #10)", async () => {
+      // CircuitPython's FAT drive refuses quotes and control characters in names; MicroPython's
+      // littlefs takes them
+      const names =
+        runtime === "micropython" ? ["line\nbreak.py", "it's \"q\".txt", "größe é.py", "dir 2/a\rb.txt"] : ["it's.txt", "größe é.py", "dir 2/a b.txt"];
+      const files = Object.fromEntries(names.map((n, i) => [n, toBase64(utf8(`content ${i}`))]));
+      await dm.handle("fs.apply", { files, delete: [] }, signal());
+      const all = (await dm.handle("fs.read_all", {}, signal())).files;
+      for (const [i, n] of names.entries()) expect(fromUtf8(fromBase64(all[n] ?? "")), JSON.stringify(n)).toBe(`content ${i}`);
+      expect(Object.keys(all).filter((k) => k === "line" || k.startsWith("break"))).toEqual([]);
+      // the refresh that compares hashes on the board too
+      const known = Object.fromEntries(await Promise.all(names.map(async (n) => [n, await sha256hex(fromBase64(files[n]))])));
+      const cmp = await dm.handle("fs.read_all", { known }, signal());
+      if (runtime === "micropython") expect([...cmp.same].sort()).toEqual([...names].sort());
+      else for (const [i, n] of names.entries()) expect(fromUtf8(fromBase64(cmp.files[n] ?? ""))).toBe(`content ${i}`); // no hashlib
+      await dm.handle("fs.apply", { files: {}, delete: names }, signal());
+      const after = Object.keys((await dm.handle("fs.read_all", {}, signal())).files);
+      for (const n of names) expect(after).not.toContain(n);
+    }, 240000);
+
     it("keeps the console read-only while a sync runs", async () => {
       const run = dm.handle("fs.read_all", {}, signal());
       await sleep(200);

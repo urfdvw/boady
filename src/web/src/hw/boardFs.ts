@@ -2,7 +2,7 @@
  * Board filesystem over the raw REPL (same approach as `mpremote fs`), using
  * only os.listdir / os.stat / open, which CircuitPython and MicroPython share.
  */
-import { parsePyBytes, pyBytes, pyPath, sha256hex } from "./bytes";
+import { fromUtf8, parsePyBytes, pyBytes, pyPath, sha256hex } from "./bytes";
 import { ExecError, type RawRepl } from "./rawRepl";
 
 export interface BoardEntry {
@@ -22,16 +22,20 @@ def _bw(p):
   if s[0]&0x4000:
    _bw(q)
   else:
-   print('F',s[6],q)
+   print('F',s[6],q.encode())
 _bw('')
 del _bw,_bs`;
 
 export async function listFiles(r: RawRepl, skip: string[] = []): Promise<BoardEntry[]> {
   const out = await r.exec(listCode(skip), 30000);
   const files: BoardEntry[] = [];
+  // a name is printed as bytes (b'line\nbreak.py'): one line whatever it holds, decoded here
+  // (review 2026-12-06 round 3 #10: a raw line break split the record)
   for (const line of out.split(/\r?\n/)) {
-    const m = line.match(/^F (\d+) \/(.+)$/);
-    if (m) files.push({ path: m[2], size: Number(m[1]) });
+    const m = line.match(/^F (\d+) (b'.*'|b".*")$/);
+    if (!m) continue;
+    const name = fromUtf8(parsePyBytes(m[2]));
+    if (name.startsWith("/")) files.push({ path: name.slice(1), size: Number(m[1]) });
   }
   return files;
 }

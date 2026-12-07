@@ -18,7 +18,7 @@ function fakeCircuitPython(dm: DeviceManager, opts: { hashlib: boolean }) {
     if (code.includes("unsafe_disable_usb_drive()")) return ((state.usbDisabled = true), ["", ""]);
     if (code.includes("print(storage.getmount('/').readonly)")) return [state.usbDisabled ? "False\r\n" : "True\r\n", ""];
     if (code.includes("enable_usb_drive()")) return ((state.usbDisabled = false), ["", ""]);
-    if (code.includes("def _bw")) return [Object.entries(fs).map(([p, d]) => `F ${d.length} ${p}\r\n`).join(""), ""];
+    if (code.includes("def _bw")) return [Object.entries(fs).map(([p, d]) => `F ${d.length} ${pyBytes(utf8(p))}\r\n`).join(""), ""];
     if (code.startsWith("import hashlib")) return opts.hashlib ? ["", ""] : ["", "ImportError: no module named 'hashlib'\r\n"];
     const rd = code.match(/with open\((b'[^']*')\.decode\(\),'rb'\)/);
     if (rd) return [`${pyBytes(fs[P(rd)])}\r\n`, ""];
