@@ -171,8 +171,13 @@ class HardwareBridge:
 
     async def write(self, port: str, data: str) -> int:
         """Write to a serial port as the agent; returns the cursor at write time."""
+        board = self.device  # the board the caller checked; a new one is a new DeviceState
         self.require_port(port)
         await self.acquire(port)
+        if self.device is not board:
+            # unplugged and another board connected while waiting for the lock: the caller's
+            # check was for the old one (review 2026-12-06 round 3 #3)
+            raise HardwareError("board_changed: the board was reconnected meanwhile; nothing was sent. Check the board again.")
         cursor = self.buffers[port].end
         await self.request("serial.write", {"port": port, "data": data})
         return cursor

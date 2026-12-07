@@ -185,3 +185,21 @@ async def test_tool_schemas_accept_real_calls_through_the_sdk(sdk_run_tool):
     ]:
         err, text = await call(name, args)
         assert err and "Input validation error" in text, (name, args, text)
+
+
+async def test_write_never_reaches_a_board_connected_while_it_waited():
+    """Review 2026-12-06 round 3 #3: the board was checked, then the write waited for the lock
+    (a state push) while the board was unplugged and another one (not identified yet) plugged
+    in: nothing is sent to the new one."""
+    from boady.hardware import DeviceState
+
+    b, sent = await _bridge_with_frontend()
+
+    async def replugged():
+        b.device = DeviceState(attached=True)  # what on_device_detached + on_device_attached do
+        b.device.ports = ["repl"]
+
+    b.on_lock_change = replugged
+    with pytest.raises(HardwareError, match="board_changed"):
+        await b.write("repl", "import os; os.remove('code.py')\r")
+    assert [m for m in sent if m.get("type") == "hw.request"] == []
