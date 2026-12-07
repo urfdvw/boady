@@ -15,18 +15,14 @@ describe("drafts (review finding 4)", () => {
 });
 
 describe("late read answers (review 2, finding 4)", () => {
-  const ticket = { seq: 1, path: "src/code.py", text: "v1", opening: false };
+  const ticket = { seq: 1, text: "v1" };
   it("never overwrite text typed while the read was pending", () => {
-    expect(readApplies(ticket, { seq: 1, path: "src/code.py", text: "v1 typed", saved: "v1" })).toBe(false);
+    expect(readApplies(ticket, { seq: 1, text: "v1 typed" })).toBe(false);
   });
   it("are ignored when a newer read started", () => {
-    expect(readApplies(ticket, { seq: 2, path: "src/code.py", text: "v1", saved: "v1" })).toBe(false);
+    expect(readApplies(ticket, { seq: 2, text: "v1" })).toBe(false);
   });
-  it("are ignored when another file is open now", () => {
-    expect(readApplies(ticket, { seq: 1, path: "src/other.py", text: "v1", saved: "v1" })).toBe(false);
-  });
-  it("apply to a clean, unchanged editor", () => {
-    expect(readApplies(ticket, { seq: 1, path: "src/code.py", text: "v1", saved: "v1" })).toBe(true);
-    expect(readApplies({ ...ticket, opening: true, path: "src/new.py" }, { seq: 1, path: "src/code.py", text: "v1", saved: "v1" })).toBe(true);
+  it("apply to an unchanged editor", () => {
+    expect(readApplies(ticket, { seq: 1, text: "v1" })).toBe(true);
   });
 });

@@ -231,8 +231,8 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     setOpen(projectId, path && file ? { path, file, text, saved: saver.current?.written ?? text, ...(kept !== null ? { kept } : {}) } : null);
   });
 
-  const read = async (p: string, opening: boolean) => {
-    const ticket: ReadTicket = { seq: ++live.current.seq, path: p, text: live.current.text, opening };
+  const read = async (p: string) => {
+    const ticket: ReadTicket = { seq: ++live.current.seq, text: live.current.text };
     const f = await call("file.read", { path: p });
     if (!readApplies(ticket, live.current)) return;
     setRestoring(false);
@@ -271,7 +271,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
     }
     setShowDiff(false);
     try {
-      await read(p, true);
+      await read(p);
     } catch (e: any) {
       setNote({ ok: false, text: translateError(lang, e.message) });
     }

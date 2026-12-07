@@ -71,24 +71,18 @@ if (typeof window !== "undefined") {
   });
 }
 
-/** What the editor looked like when a file read was sent. */
+/** What the editor looked like when the user opened a file (its read was sent). */
 export interface ReadTicket {
   seq: number; // increases with every read; only the newest may apply
-  path: string;
   text: string; // editor text at request time
-  opening: boolean; // user clicked a file (vs. background reload of the open one)
 }
 
 /**
- * Whether a read answer may replace the editor content. A late answer must
- * never overwrite typing: it applies only if no newer read started, the
- * editor text did not change since the request, and (for a background
- * reload) the same file is still open and has no unsaved edits.
+ * Whether the answer to opening a file may replace the editor content. A late answer must
+ * never overwrite typing: it applies only if no newer read started and the editor text did
+ * not change since the request. (A file changed on disk is reloaded by the Files tab's
+ * watcher, through the AutoSaver.)
  */
-export function readApplies(
-  ticket: ReadTicket,
-  now: { seq: number; path: string | null; text: string; saved: string },
-): boolean {
-  if (ticket.seq !== now.seq || ticket.text !== now.text) return false;
-  return ticket.opening || (now.path === ticket.path && now.text === now.saved);
+export function readApplies(ticket: ReadTicket, now: { seq: number; text: string }): boolean {
+  return ticket.seq === now.seq && ticket.text === now.text;
 }
