@@ -194,8 +194,16 @@ export function LibraryTab({ backend }: { backend: Backend }) {
    *  or its error) stays on screen (review 2026-12-06 round 3 #7). */
   const change = (fn: () => Promise<any>) => run(fn, t("library.done")).then(() => refresh(true));
 
+  // the list is read again when files change (a change's own files, Claude's): the outcome of
+  // the last change stays for the same project; another project starts clean (review
+  // 2026-12-06 round 4 #4)
+  const listedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (type) refresh();
+    if (!type) return;
+    const key = `${backend.state?.project?.id}:${type}`;
+    const same = listedFor.current === key;
+    listedFor.current = key;
+    refresh(same);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type, backend.state?.project?.id, backend.state?.tree.length]);
 

@@ -91,3 +91,45 @@ describe("library changes report their outcome (review 2026-12-06 round 3 #7)", 
     }
   }
 });
+
+describe("the list read again after a file change outside (review 2026-12-06 round 4 #4)", () => {
+  for (const next of ["same project", "another project"]) {
+    it(`keeps the outcome of the last change for the ${next === "same project" ? "same project" : "same project only: another project starts clean"}`, async () => {
+      const calls: string[] = [];
+      const state: any = { project: { id: "p", type: "micropython" }, tree: [] };
+      const backend: any = {
+        get state() {
+          return state;
+        },
+        action: async (name: string) => {
+          calls.push(name);
+          if (name === "lib.list") return { libraries: [] };
+          throw new Error("circup_missing");
+        },
+      };
+      host = document.createElement("div");
+      document.body.appendChild(host);
+      root = createRoot(host);
+      const draw = () =>
+        root!.render(
+          <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+            <LibraryTab backend={{ ...backend, state: { ...state } } as Backend} />
+          </I18nContext.Provider>,
+        );
+      act(draw);
+      await settle();
+      await ways[0][2](); // install by name fails (a dependency was written before it failed)
+      await settle();
+      expect(host.querySelector(".notice")?.textContent).toContain(translate("en", "err.circup_missing"));
+      const lists = calls.filter((c) => c === "lib.list").length;
+      // the watcher reports the files the failed install wrote: the tree changed
+      state.tree = [{ path: "src/lib/dep.py", dir: false }];
+      if (next !== "same project") state.project = { id: "q", type: "micropython" };
+      act(draw);
+      await settle();
+      expect(calls.filter((c) => c === "lib.list").length).toBe(lists + 1);
+      if (next === "same project") expect(host.querySelector(".notice")?.textContent).toContain(translate("en", "err.circup_missing"));
+      else expect(host.querySelector(".notice")).toBeNull();
+    });
+  }
+});
