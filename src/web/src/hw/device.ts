@@ -515,17 +515,24 @@ export class DeviceManager implements Hardware {
    * boot_out.txt names this board. A remembered drive is not used once the board's
    * filesystem is writable over serial (the drive is then read-only; code review #5). */
   async pickChannel(): Promise<"msc" | "serial"> {
+    return (await this.checkedChannel()).channel;
+  }
+
+  /** The channel, and for MSC the drive handle that was checked: the whole read or save uses
+   *  it, even if another drive is chosen meanwhile (review 2026-12-06 round 3 #1). */
+  private async checkedChannel(): Promise<{ channel: "serial" } | { channel: "msc"; drive: FileSystemDirectoryHandle }> {
     const st = this.sink?.state();
-    let ch: "msc" | "serial" = "serial";
-    if (this.fsMode === "msc" && !this.emulated && st?.project?.type === "circuitpython" && this.drive && st.device.uid) {
-      this.driveOk = await msc.hasPermission(this.drive).catch(() => false);
+    let out: { channel: "serial" } | { channel: "msc"; drive: FileSystemDirectoryHandle } = { channel: "serial" };
+    const drive = this.drive;
+    if (this.fsMode === "msc" && !this.emulated && st?.project?.type === "circuitpython" && drive && st.device.uid) {
+      this.driveOk = await msc.hasPermission(drive).catch(() => false);
       if (this.driveOk) {
-        const uid = bootOutUid((await msc.readText(this.drive, "boot_out.txt")) ?? "");
-        if (uid && uid === st.device.uid) ch = "msc";
+        const uid = bootOutUid((await msc.readText(drive, "boot_out.txt")) ?? "");
+        if (uid && uid === st.device.uid) out = { channel: "msc", drive };
       }
     }
-    if (st?.device.channel !== ch) this.sink?.send({ type: "device.update", channel: ch });
-    return ch;
+    if (st?.device.channel !== out.channel) this.sink?.send({ type: "device.update", channel: out.channel });
+    return out;
   }
 
   // ---- hw RPC ----
@@ -554,8 +561,9 @@ export class DeviceManager implements Hardware {
   private async readAll(signal: AbortSignal, known?: Record<string, string>) {
     const files: Record<string, string> = {};
     const same: string[] = [];
-    if ((await this.pickChannel()) === "msc") {
-      for (const [p, f] of await msc.walk(this.drive!)) {
+    const ch = await this.checkedChannel();
+    if (ch.channel === "msc") {
+      for (const [p, f] of await msc.walk(ch.drive)) {
         if (signal.aborted) throw new Error("cancelled");
         files[p] = toBase64(await msc.readBytes(f));
       }
@@ -578,7 +586,9 @@ export class DeviceManager implements Hardware {
     const type = this.sink?.state()?.project?.type;
     const written = Object.keys(files).sort();
     const deleted = del.filter((p) => !excluded(p)).sort();
-    if ((await this.pickChannel()) === "msc") {
+    const ch = await this.checkedChannel();
+    if (ch.channel === "msc") {
+      const drive = ch.drive;
       // one locked section from "autoreload off" to "autoreload restored":
       // nobody can type Ctrl-D into a half-written sync
       await this.syncLocked(async () => {
@@ -587,11 +597,11 @@ export class DeviceManager implements Hardware {
           // deletions first: a file that becomes a directory (or back) blocks its new path (review 9)
           for (const p of deleted) {
             if (signal.aborted) throw new Error("cancelled");
-            await msc.removeFile(this.drive!, p);
+            await msc.removeFile(drive, p);
           }
           for (const p of written) {
             if (signal.aborted) throw new Error("cancelled");
-            await msc.writeFile(this.drive!, p, fromBase64(files[p]));
+            await msc.writeFile(drive, p, fromBase64(files[p]));
           }
         } finally {
           await this.rawSession(AbortSignal.timeout(20000), (r) => cpAutoreloadRestore(r, prev)).catch(() => {});

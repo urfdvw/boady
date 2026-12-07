@@ -301,3 +301,40 @@ describe("a sync cancelled while it waits for the port (review 2026-12-05 #4, P2
     expect(sent).toEqual([]);
   });
 });
+
+describe("the drive checked for the board is the one used to the end (review 2026-12-06 round 3 #1)", () => {
+  /** Another board's drive, chosen while a sync runs (right after this board's UID was read). */
+  function swapAfterCheck(dm: DeviceManager, root: FakeDir) {
+    const other = new FakeDir();
+    other.children.set("boot_out.txt", new FakeFile("boot_out.txt", utf8("UID:OTHER\n")));
+    other.children.set("a.py", new FakeFile("a.py", utf8("other a")));
+    const get = root.getFileHandle.bind(root);
+    root.getFileHandle = async (name: string, opts?: { create?: boolean }) => {
+      const f = await get(name, opts);
+      if (name === "boot_out.txt") dm.drive = other as unknown as FileSystemDirectoryHandle;
+      return f;
+    };
+    return other;
+  }
+
+  it("a save goes on deleting and writing on the checked drive", async () => {
+    const { dm } = setup();
+    fakeCircuitPython(dm, { hashlib: true });
+    const root = withDrive(dm);
+    const other = swapAfterCheck(dm, root);
+    const r = await dm.handle("fs.apply", { files: { "new.py": btoa("new") }, delete: ["a.py"] }, new AbortController().signal);
+    expect(r.channel).toBe("msc");
+    expect([...other.children.keys()].sort()).toEqual(["a.py", "boot_out.txt"]);
+    expect([...root.children.keys()].sort()).toEqual(["b.py", "boot_out.txt", "c.py", "new.py"]);
+  });
+
+  it("a read reads the checked drive", async () => {
+    const { dm } = setup();
+    fakeCircuitPython(dm, { hashlib: true });
+    const root = withDrive(dm);
+    swapAfterCheck(dm, root);
+    const r = await dm.handle("fs.read_all", {}, new AbortController().signal);
+    expect(Object.keys(r.files).sort()).toEqual(["a.py", "b.py", "boot_out.txt", "c.py"]);
+    expect(atob(r.files["a.py"])).toBe("a.py");
+  });
+});
