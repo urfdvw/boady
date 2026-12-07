@@ -21,6 +21,7 @@ function render(type: string, fail: string | null) {
   const calls: string[] = [];
   const backend = {
     state: { project: { id: "p", type }, tree: [] },
+    onFilesChanged: () => () => {},
     action: async (name: string) => {
       calls.push(name);
       if (name === "lib.list") return { libraries: [{ name: "adafruit_bme280", version: "1.0", latest: "2.0", outdated: true }] };
@@ -92,44 +93,82 @@ describe("library changes report their outcome (review 2026-12-06 round 3 #7)", 
   }
 });
 
+/** A tab whose backend reports file changes (the watcher), with ``libs`` as the installed list. */
+function watched(libs: { names: string[] }, fail: string | null = "circup_missing") {
+  const calls: string[] = [];
+  const state: any = { project: { id: "p", type: "micropython" }, tree: [] };
+  const listeners = new Set<(paths: string[], project: string) => void>();
+  const backend: any = {
+    state,
+    onFilesChanged: (fn: (paths: string[], project: string) => void) => (listeners.add(fn), () => listeners.delete(fn)),
+    action: async (name: string) => {
+      calls.push(name);
+      if (name === "lib.list") return { libraries: libs.names.map((n) => ({ name: n, version: "", latest: null, outdated: false })) };
+      if (fail) throw new Error(fail);
+      return {};
+    },
+  };
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const draw = () =>
+    root!.render(
+      <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+        <LibraryTab backend={backend as Backend} />
+      </I18nContext.Provider>,
+    );
+  act(draw);
+  const changed = (paths: string[], project = "p") => act(async () => listeners.forEach((fn) => fn(paths, project)));
+  return { calls, state, draw, changed, lists: () => calls.filter((c) => c === "lib.list").length };
+}
+
 describe("the list read again after a file change outside (review 2026-12-06 round 4 #4)", () => {
-  for (const next of ["same project", "another project"]) {
-    it(`keeps the outcome of the last change for the ${next === "same project" ? "same project" : "same project only: another project starts clean"}`, async () => {
-      const calls: string[] = [];
-      const state: any = { project: { id: "p", type: "micropython" }, tree: [] };
-      const backend: any = {
-        get state() {
-          return state;
-        },
-        action: async (name: string) => {
-          calls.push(name);
-          if (name === "lib.list") return { libraries: [] };
-          throw new Error("circup_missing");
-        },
-      };
-      host = document.createElement("div");
-      document.body.appendChild(host);
-      root = createRoot(host);
-      const draw = () =>
-        root!.render(
-          <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
-            <LibraryTab backend={{ ...backend, state: { ...state } } as Backend} />
-          </I18nContext.Provider>,
-        );
-      act(draw);
-      await settle();
-      await ways[0][2](); // install by name fails (a dependency was written before it failed)
-      await settle();
-      expect(host.querySelector(".notice")?.textContent).toContain(translate("en", "err.circup_missing"));
-      const lists = calls.filter((c) => c === "lib.list").length;
-      // the watcher reports the files the failed install wrote: the tree changed
-      state.tree = [{ path: "src/lib/dep.py", dir: false }];
-      if (next !== "same project") state.project = { id: "q", type: "micropython" };
-      act(draw);
-      await settle();
-      expect(calls.filter((c) => c === "lib.list").length).toBe(lists + 1);
-      if (next === "same project") expect(host.querySelector(".notice")?.textContent).toContain(translate("en", "err.circup_missing"));
-      else expect(host.querySelector(".notice")).toBeNull();
-    });
-  }
+  it("keeps the outcome of the last change", async () => {
+    const w = watched({ names: [] });
+    await settle();
+    await ways[0][2](); // install by name fails (a dependency was written before it failed)
+    await settle();
+    expect(host.querySelector(".notice")?.textContent).toContain(translate("en", "err.circup_missing"));
+    const lists = w.lists();
+    await w.changed(["src/lib/dep.py"]); // the watcher reports the files the failed install wrote
+    await settle();
+    expect(w.lists()).toBe(lists + 1);
+    expect(host.querySelector(".notice")?.textContent).toContain(translate("en", "err.circup_missing"));
+  });
+
+  it("another project starts clean", async () => {
+    const w = watched({ names: [] });
+    await settle();
+    await ways[0][2]();
+    await settle();
+    const lists = w.lists();
+    w.state.project = { id: "q", type: "micropython" };
+    act(w.draw);
+    await settle();
+    expect(w.lists()).toBe(lists + 1);
+    expect(host.querySelector(".notice")).toBeNull();
+  });
+});
+
+describe("the list follows the library files, not their number (review 2026-12-07 round 2 #5)", () => {
+  it("a library replaced by another is shown; changes elsewhere or in another project are not listed again", async () => {
+    const libs = { names: ["old_lib"] };
+    const w = watched(libs, null);
+    await settle();
+    expect(host.querySelector(".lib-list")?.textContent).toContain("old_lib");
+    const lists = w.lists();
+    await w.changed(["src/code.py"]);
+    await w.changed(["src/lib/x.py"], "q");
+    await settle();
+    expect(w.lists()).toBe(lists); // listing runs circup: only for the library folder
+    libs.names = ["new_lib"]; // same number of files
+    await w.changed(["src/lib/old_lib.py", "src/lib/new_lib.py"]);
+    await settle();
+    expect(w.lists()).toBe(lists + 1);
+    expect(host.querySelector(".lib-list")?.textContent).toContain("new_lib");
+    expect(host.querySelector(".lib-list")?.textContent).not.toContain("old_lib");
+    await w.changed(["src/lib"]); // the folder itself (removed, say)
+    await settle();
+    expect(w.lists()).toBe(lists + 2);
+  });
 });
