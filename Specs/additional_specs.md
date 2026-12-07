@@ -257,6 +257,12 @@ Phase 1 does not depend on any pre-check result (desktop, no hardware), so it wa
 - *Virtual board saving (amends D59):* a flash image the worker does not send in time while the board runs is shown as `flash_not_saved`; only an emulator that went away stays quiet (its loss is reported).
 - *Library downloads (amends the code review #36 rule in `mip_mirror.py`):* the HTTPS connection resolves the host itself, refuses any non-public address and connects to the address it checked, so a second DNS answer cannot reach the local network; through a proxy only the URL check applies.
 
+**D70 — Fixes from the review of 2026-12-07 at `56fbc39`.** Behaviour rules that changed or were made explicit:
+- *Files tab delete (amends D68, D69):* typing while a delete is on its way is a draft over the version on disk under it. When the tab closes meanwhile, a Files tab opened again waits for the delete: if it failed, the draft is written over that version; if the file is gone, the typing is kept to copy. Until a Files tab takes the draft over, commits are refused. The closed tab itself still writes nothing.
+- *Files tab under StrictMode:* the tab counts as open again on every effect setup, so React's extra cleanup in development does not stop a failed delete from giving the file its autosave back.
+- *Page takeover (amends D6; specs.md: one frontend at a time):* the board state changes hands before the old page's close is waited for, so a takeover that waits cannot clear a board a newer page connected meanwhile. The server tests run the handlers without cancellation on disconnect, as `web.run_app` does.
+- *Android drive (amends D65):* a folder the provider creates under another name (`lib (1)`) is removed again and the write fails, as for a renamed file; nothing lands outside the path asked for.
+
 ## Open items for Master (verification and confirmation)
 
 Everything that so far could only be checked by Master, in one place (collected 2026-12-03 from every report). Detailed steps are in the checklists below; items without a checklist have their steps here.
