@@ -5,6 +5,7 @@ import type { Backend } from "../backend";
 import type { DeviceManager, PortName } from "../hw/device";
 import { REPL_KEYS } from "../hw/replKeys";
 import { translateError, useI18n } from "../i18n";
+import { settleWrites } from "../state/drafts";
 
 export function useDevice(dm: DeviceManager): DeviceManager {
   useSyncExternalStore(dm.subscribe, dm.getVersion);
@@ -305,6 +306,15 @@ export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager
     }
   };
 
+  /** The board gets what the editor typed: its writes land first, and an edit that could not be
+   *  written stops the save (review 2026-12-06 round 3 #6), as for a commit. The save names the
+   *  project it was asked for. */
+  const saveAll = async () => {
+    const project = st?.project?.id;
+    await settleWrites(project);
+    return backend.action("board.save", project ? { project } : {});
+  };
+
   const ls = d?.last_sync;
   const unsaved = board?.status.length ?? 0;
   const driveState = !dm.drive ? t("device.driveNone") : dm.driveOk ? t("device.driveOk") : t("device.driveNoPerm");
@@ -341,7 +351,7 @@ export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager
           <button
             className="btn"
             disabled={!!busy || !d?.uid || !st?.project || unsaved === 0}
-            onClick={() => window.confirm(t("device.confirmSaveAll", { n: unsaved })) && run("save", () => backend.action("board.save"), (r) => t("files.savedSummary", { written: r.written?.length ?? 0, deleted: r.deleted?.length ?? 0 }))}
+            onClick={() => window.confirm(t("device.confirmSaveAll", { n: unsaved })) && run("save", () => saveAll(), (r) => t("files.savedSummary", { written: r.written?.length ?? 0, deleted: r.deleted?.length ?? 0 }))}
           >
             <Upload size={14} /> {t("device.saveAll")}
           </button>
