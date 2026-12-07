@@ -1,5 +1,4 @@
 {
-  "app.name": "boady",
   "tab.chat": "对话",
   "tab.files": "文件",
   "tab.version": "版本",
@@ -11,9 +10,6 @@
   "tab.settings": "设置",
   "common.cancel": "取消",
   "common.close": "关闭",
-  "common.confirm": "确认",
-  "common.save": "保存",
-  "common.saved": "已保存",
   "common.back": "返回",
   "common.loading": "加载中…",
   "common.refresh": "刷新",

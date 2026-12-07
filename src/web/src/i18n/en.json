@@ -1,5 +1,4 @@
 {
-  "app.name": "boady",
   "tab.chat": "Chat",
   "tab.files": "Files",
   "tab.version": "Version",
@@ -11,9 +10,6 @@
   "tab.settings": "Settings",
   "common.cancel": "Cancel",
   "common.close": "Close",
-  "common.confirm": "Confirm",
-  "common.save": "Save",
-  "common.saved": "Saved",
   "common.back": "Back",
   "common.loading": "Loading…",
   "common.refresh": "Refresh",

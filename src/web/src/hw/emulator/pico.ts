@@ -175,11 +175,6 @@ export class PicoMachine {
     for (const x of b) this.queue.push(x);
   }
 
-  /** Bytes still waiting to enter the emulated USB endpoint. */
-  get pending(): number {
-    return this.queue.length;
-  }
-
   /** Copy of the Pico's 2 MB flash (firmware + filesystem) for persistence. */
   flash(): Uint8Array {
     return this.sim.rp2040.flash.slice(0, FLASH_SIZE);

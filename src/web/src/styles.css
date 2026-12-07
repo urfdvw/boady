@@ -570,12 +570,6 @@ code {
   flex: none;
 }
 
-.git-mark {
-  margin-left: auto;
-  font-size: 12px;
-  font-weight: 600;
-}
-
 .git-added {
   color: var(--ok);
 }
