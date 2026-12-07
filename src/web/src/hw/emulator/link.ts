@@ -14,6 +14,9 @@ export interface PicoHost {
   onFlashChanged?: () => void;
   /** GPIO levels changed. */
   onPins?: (p: PinState) => void;
+  /** The last levels reported, if any (sent before the link listened: the first image is saved
+   *  in between, and a level that does not change is not sent again). */
+  readonly lastPins?: PinState | null;
   write(b: Uint8Array): void;
   /** Drive a GPIO from outside: high, low or released (``null``). */
   setPin(pin: number, value: boolean | null): void;
@@ -74,6 +77,7 @@ export class EmulatorLink implements SerialLink, EmulatorPins {
     private save: (flash: Uint8Array) => Promise<void> = async () => {},
   ) {
     host.onData = (b) => this.onData(b);
+    if (host.lastPins) this.pins = host.lastPins;
     host.onPins = (p) => {
       this.pins = p;
       for (const l of this.pinListeners) l();

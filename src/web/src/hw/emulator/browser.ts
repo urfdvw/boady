@@ -35,6 +35,8 @@ export class WorkerHost implements PicoHost {
   onLost: () => void = () => {};
   onFlashChanged: () => void = () => {};
   onPins: (p: PinState) => void = () => {};
+  /** The last levels the worker sent, also before anyone listened (review 2026-12-06 round 3 #9). */
+  lastPins: PinState | null = null;
   private readyP: Promise<void>;
   private readyRes!: () => void;
   private readyRej!: (e: Error) => void;
@@ -59,7 +61,10 @@ export class WorkerHost implements PicoHost {
         this.waits.get(m.id)?.res(m.flash);
         this.waits.delete(m.id);
       } else if (m.type === "flashChanged") this.onFlashChanged();
-      else if (m.type === "pins") this.onPins(m.pins);
+      else if (m.type === "pins") {
+        this.lastPins = m.pins;
+        this.onPins(m.pins);
+      }
       else if (m.type === "error") this.fail(new Error(`emulator_failed: ${m.message}`));
     };
     w.onerror = (e) => this.fail(new Error(`emulator_failed: ${e.message || "worker error"}`));

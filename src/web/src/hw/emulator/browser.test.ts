@@ -394,3 +394,25 @@ describe("disconnecting a virtual board whose last image is not stored (review 2
     expect((await loadFlash("vb-close-ok"))![0]).toBe(4);
   });
 });
+
+describe("GPIO levels sent before the board's link exists (review 2026-12-06 round 3 #9)", () => {
+  it("the link starts with the last levels the worker sent, while the first image was saved", async () => {
+    const board = await createBoard({ name: "pins", runtime: "micropython" });
+    const w = new FakeWorker();
+    const uf2 = readFileSync(new URL("../../../public/emulator/firmware/micropython-rpi_pico-1.29.0.uf2", import.meta.url));
+    const started = startBoard(board, {
+      fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => uf2.buffer.slice(uf2.byteOffset, uf2.byteOffset + uf2.byteLength) }),
+      worker: () => w,
+      storage: null,
+    });
+    for (let i = 0; i < 50 && !w.sent.some((m) => m.type === "start"); i++) await new Promise((r) => setTimeout(r, 10));
+    w.reply({ type: "pins", pins: { levels: 1 << 3, outputs: 0 } }); // before ready
+    w.reply({ type: "ready" });
+    for (let i = 0; i < 50 && !w.sent.some((m) => m.type === "flash"); i++) await new Promise((r) => setTimeout(r, 10));
+    // the program drives GP14 high while the first image is being saved; no change follows
+    w.reply({ type: "pins", pins: { levels: (1 << 14) | (1 << 3), outputs: 1 << 14 } });
+    w.reply({ type: "flash", id: w.sent.find((m) => m.type === "flash").id, flash: new Uint8Array(2 * 1024 * 1024) });
+    const link = await started;
+    expect(link.pins).toEqual({ levels: (1 << 14) | (1 << 3), outputs: 1 << 14 });
+  });
+});
