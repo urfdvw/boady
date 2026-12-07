@@ -27,8 +27,8 @@ final class SafTree {
     interface Docs {
         List<Doc> children(String dirId) throws IOException;
 
-        /** Returns the new directory's id. */
-        String createDir(String parentId, String name) throws IOException;
+        /** Returns the new directory; its name is the one the provider actually gave it. */
+        Doc createDir(String parentId, String name) throws IOException;
 
         /** Returns the new file; its name is the one the provider actually gave it. */
         Doc createFile(String parentId, String name) throws IOException;
@@ -91,10 +91,19 @@ final class SafTree {
 
     private Doc dir(List<String> parts) throws IOException {
         Doc d = new Doc(rootId, "", true);
+        StringBuilder path = new StringBuilder();
         for (String part : parts) {
+            path.append(path.length() == 0 ? "" : "/").append(part);
             Doc next = child(d.id, part);
-            if (next == null) next = new Doc(docs.createDir(d.id, part), part, true);
-            else if (!next.dir) throw new IOException("TypeMismatchError: " + part + " is a file");
+            if (next == null) {
+                next = docs.createDir(d.id, part);
+                if (!part.equals(next.name)) { // renamed ("lib (1)"): what goes in it would land elsewhere (review 2026-12-07 #4)
+                    docs.delete(next.id); // just made, so empty
+                    throw new IOException("the drive would name " + path + " as " + next.name);
+                }
+            } else if (!next.dir) {
+                throw new IOException("TypeMismatchError: " + part + " is a file");
+            }
             d = next;
         }
         return d;

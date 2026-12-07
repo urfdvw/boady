@@ -151,22 +151,27 @@ final class Saf {
         }
 
         @Override
-        public String createDir(String parentId, String name) throws IOException {
+        public SafTree.Doc createDir(String parentId, String name) throws IOException {
             Uri made = DocumentsContract.createDocument(cr, uri(parentId), Document.MIME_TYPE_DIR, name);
             if (made == null) throw new IOException("could not create the folder " + name);
-            return DocumentsContract.getDocumentId(made);
+            return made(made, name, true);
         }
 
         @Override
         public SafTree.Doc createFile(String parentId, String name) throws IOException {
             Uri made = DocumentsContract.createDocument(cr, uri(parentId), FILE_MIME, name);
             if (made == null) throw new IOException("could not create " + name);
+            return made(made, name, false);
+        }
+
+        /** The document just made, under the name the provider gave it (it may rename it). */
+        private SafTree.Doc made(Uri made, String name, boolean dir) {
             String id = DocumentsContract.getDocumentId(made);
             String got = name;
             try (Cursor c = cr.query(uri(id), new String[] {Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
                 if (c != null && c.moveToFirst()) got = c.getString(0);
             }
-            return new SafTree.Doc(id, got, false);
+            return new SafTree.Doc(id, got, dir);
         }
 
         @Override

@@ -23,6 +23,7 @@ public class SafTreeTest {
         final Map<String, byte[]> data = new HashMap<>(); // files only
         final List<String> dirs = new ArrayList<>();
         String renameTo; // makes the next createFile come back under another name
+        String renameDirTo; // ... and the next createDir
         int next = 1;
 
         MemDocs() {
@@ -48,8 +49,10 @@ public class SafTreeTest {
         }
 
         @Override
-        public String createDir(String parentId, String n) {
-            return add(parentId, n, true);
+        public SafTree.Doc createDir(String parentId, String n) {
+            String given = renameDirTo != null ? renameDirTo : n;
+            renameDirTo = null;
+            return new SafTree.Doc(add(parentId, given, true), given, true);
         }
 
         @Override
@@ -110,6 +113,27 @@ public class SafTreeTest {
         IOException e = assertThrows(IOException.class, () -> tree.write("a.py", b("A")));
         assertTrue(e.getMessage(), e.getMessage().contains("a (1).py"));
         assertTrue(tree.list("").isEmpty()); // the renamed file is removed again
+    }
+
+    /** Review 2026-12-07 #4: a renamed folder took the file, and the write reported success. */
+    @Test
+    public void refusesAFolderTheProviderRenamed() throws IOException {
+        tree.write("keep.txt", b("k"));
+        docs.renameDirTo = "lib (1)";
+        IOException e = assertThrows(IOException.class, () -> tree.write("lib/driver.py", b("A")));
+        assertTrue(e.getMessage(), e.getMessage().contains("lib (1)"));
+        assertEquals(1, tree.list("").size()); // the renamed folder is removed again, nothing in it
+        assertNull(tree.kind("lib (1)"));
+        // a folder made on its own, and one deeper down
+        docs.renameDirTo = "empty (1)";
+        e = assertThrows(IOException.class, () -> tree.mkdir("empty"));
+        assertTrue(e.getMessage(), e.getMessage().contains("empty (1)"));
+        tree.mkdir("a");
+        docs.renameDirTo = "b (1)";
+        e = assertThrows(IOException.class, () -> tree.mkdir("a/b"));
+        assertTrue(e.getMessage(), e.getMessage().contains("a/b"));
+        assertEquals(2, tree.list("").size());
+        assertTrue(tree.list("a").isEmpty());
     }
 
     @Test
