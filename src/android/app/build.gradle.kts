@@ -18,8 +18,8 @@ android {
         applicationId = "io.github.urfdvw.boady"
         minSdk = 33 // the Pixel's Linux terminal needs a recent Android anyway
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
