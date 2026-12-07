@@ -175,9 +175,9 @@ export function LibraryTab({ backend }: { backend: Backend }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const run = async (fn: () => Promise<any>, ok?: string) => {
+  const run = async (fn: () => Promise<any>, ok?: string, keepNote = false) => {
     setBusy(true);
-    setNote(null);
+    if (!keepNote) setNote(null);
     try {
       const r = await fn();
       if (ok) setNote({ ok: true, text: ok });
@@ -188,7 +188,10 @@ export function LibraryTab({ backend }: { backend: Backend }) {
       setBusy(false);
     }
   };
-  const refresh = () => run(async () => setLibs((await backend.action("lib.list")).libraries));
+  const refresh = (keepNote = false) => run(async () => setLibs((await backend.action("lib.list")).libraries), undefined, keepNote);
+  /** Install, update or uninstall, then read the list again: what the change answered (done,
+   *  or its error) stays on screen (review 2026-12-06 round 3 #7). */
+  const change = (fn: () => Promise<any>) => run(fn, t("library.done")).then(() => refresh(true));
 
   useEffect(() => {
     if (type) refresh();
@@ -205,11 +208,11 @@ export function LibraryTab({ backend }: { backend: Backend }) {
       <section>
         <div className="section-head">
           <h3>{t("library.installed")}</h3>
-          <button className="btn icon" title={t("common.refresh")} disabled={busy} onClick={refresh}>
+          <button className="btn icon" title={t("common.refresh")} disabled={busy} onClick={() => refresh()}>
             <RefreshCw size={14} />
           </button>
           {!mp && (
-            <button className="btn" disabled={busy || !libs?.some((l) => l.outdated)} onClick={() => run(() => backend.action("lib.update"), t("library.done")).then(refresh)}>
+            <button className="btn" disabled={busy || !libs?.some((l) => l.outdated)} onClick={() => change(() => backend.action("lib.update"))}>
               {t("library.updateAll")}
             </button>
           )}
@@ -226,7 +229,7 @@ export function LibraryTab({ backend }: { backend: Backend }) {
               <button
                 className="btn"
                 disabled={busy}
-                onClick={() => window.confirm(t("library.confirmUninstall", { name: l.name })) && run(() => backend.action("lib.uninstall", { names: [l.name] }), t("library.done")).then(refresh)}
+                onClick={() => window.confirm(t("library.confirmUninstall", { name: l.name })) && change(() => backend.action("lib.uninstall", { names: [l.name] }))}
               >
                 {t("library.uninstall")}
               </button>
@@ -248,7 +251,7 @@ export function LibraryTab({ backend }: { backend: Backend }) {
             {t("library.search")}
           </button>
           {mp && (
-            <button className="btn" type="button" disabled={busy || !query.trim()} onClick={() => run(() => backend.action("lib.install", { names: [query.trim()] }), t("library.done")).then(refresh)}>
+            <button className="btn" type="button" disabled={busy || !query.trim()} onClick={() => change(() => backend.action("lib.install", { names: [query.trim()] }))}>
               {t("library.install")}
             </button>
           )}
@@ -257,7 +260,7 @@ export function LibraryTab({ backend }: { backend: Backend }) {
           {results.map((name) => (
             <li key={name}>
               <span className="ellipsis">{name}</span>
-              <button className="btn" disabled={busy || !!libs?.some((l) => l.name === name)} onClick={() => run(() => backend.action("lib.install", { names: [name] }), t("library.done")).then(refresh)}>
+              <button className="btn" disabled={busy || !!libs?.some((l) => l.name === name)} onClick={() => change(() => backend.action("lib.install", { names: [name] }))}>
                 {t("library.install")}
               </button>
             </li>
