@@ -263,6 +263,16 @@ Phase 1 does not depend on any pre-check result (desktop, no hardware), so it wa
 - *Page takeover (amends D6; specs.md: one frontend at a time):* the board state changes hands before the old page's close is waited for, so a takeover that waits cannot clear a board a newer page connected meanwhile. The server tests run the handlers without cancellation on disconnect, as `web.run_app` does.
 - *Android drive (amends D65):* a folder the provider creates under another name (`lib (1)`) is removed again and the write fails, as for a renamed file; nothing lands outside the path asked for.
 
+**D71 — Fixes from the review of 2026-12-07 (round 2) at `a16995f`.** Behaviour rules that changed or were made explicit:
+- *Files tab delete (replaces the first two rules of D70 and amends D69):* the editor is read-only from the moment a delete of the open file is asked until it is answered, so nothing typed can be lost whatever the delete answers, whether the tab closes, another file is opened or a commit runs meanwhile. A delete that fails gives the file its autosave back; a tab closed during the delete and opened again reads the file only once the delete is answered. The draft kept for typing during a delete, its commit check and the closed-tab guard are gone.
+- *Files tab under StrictMode:* the job a closing tab leaves waits for the restore of its own run, so a draft restored under React's StrictMode (development) loads instead of waiting for itself.
+- *Virtual board start (amends D52):* a firmware check (an uploaded UF2 asked for its version) that answers after another board connected leaves that board alone: a failure no longer disconnects it, a late answer is not announced for it.
+- *Subprocesses:* a cancelled `proc.run` (a library install whose task was cancelled) kills and reaps its process before the cancellation goes on.
+- *Library tab (amends D69):* the list is read again when the watcher reports a change under `src/lib` (not when the project's file count changes); changes elsewhere do not run circup.
+- *Prompts:* the REPL stop step (`\x03`, wait, `\x02`, wait for `>>> `) is in `system/common.md` once; the runtime notes refer to it. The emulator test replays it from the assembled prompt.
+- *Code layout (clean code):* each hardware tab is its own file (`SerialTab`, `PlotTab`, `LibraryTab`, `DeviceTab`); `useDevice` is in `src/hw/useDevice.ts`. `readApplies` covers only opening a file, the one way the app uses it. Unused code removed: `Pico.pending`, `.git-mark`, the strings `app.name`, `common.confirm`, `common.save`, `common.saved`.
+- *Proposed, not done:* the Files tab keeps its editor state in several places (React state with mirror refs, the AutoSaver, the per-project drafts, writers and leftovers), and each action (open, delete, restore, close, commit) checks its own conditions. Moving this into one editor-session object with the component only showing it and sending actions is a larger change, left for Master to schedule.
+
 ## Open items for Master (verification and confirmation)
 
 Everything that so far could only be checked by Master, in one place (collected 2026-12-03 from every report). Detailed steps are in the checklists below; items without a checklist have their steps here.
