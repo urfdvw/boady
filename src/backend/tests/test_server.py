@@ -9,6 +9,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, ToolResultBlock, ToolUseBlock, UserMessage
 
 from boady import agent as agent_mod
+from boady import projects
 from boady.app import App
 from boady.server import make_app
 
@@ -66,11 +67,20 @@ class WS:
         return res
 
 
+class Server(TestServer):
+    """The test server as ``web.run_app`` runs boady: a socket that goes away does not cancel
+    its handler (aiohttp's test server cancels it, which hid review 2026-12-07 #3)."""
+
+    async def _make_runner(self, **kwargs):
+        kwargs["handler_cancellation"] = False
+        return await super()._make_runner(**kwargs)
+
+
 @pytest.fixture
 async def env(paths, fake_client, monkeypatch, tmp_path):
     monkeypatch.setattr(agent_mod, "session_exists", lambda sid, d: False)
     app = App(paths, client_factory=fake_client)
-    client = TestClient(TestServer(make_app(app, web_dir=tmp_path / "noweb")))
+    client = TestClient(Server(make_app(app, web_dir=tmp_path / "noweb")))
     await client.start_server()
     yield app, client
     await client.close()
@@ -126,6 +136,46 @@ async def test_single_frontend(env):
     ws2 = await connect(client, app.token)
     await ws2.wait(lambda m: m["type"] == "hello.ok")
     assert (await ws1.wait(lambda m: m["type"] == "replaced"))["type"] == "replaced"
+
+
+async def test_a_takeover_that_waited_for_its_old_page_leaves_a_newer_one_alone(env, fake_client, repo):
+    """A page B takes over from A, whose socket does not answer the close; meanwhile page C
+    takes over and connects a board. When A finally goes, B's takeover must not clear C's
+    board (review 2026-12-07 #3)."""
+    app, client = env
+    app._auth_checked = True
+    app.auth_status = {"claude": {"logged_in": True}, "github": None}
+    projects.write_skeleton(repo, "p", "micropython")
+    await app.open_project(app.table.add("p", repo, "micropython").id, announce=False)
+    a = WS(await client.ws_connect("/ws", autoclose=False))  # A does not answer a close
+    await a.send({"type": "hello", "token": app.token})
+    await a.wait(lambda m: m["type"] == "hello.ok")
+    # A's page handler is busy (its chat session is starting), so its socket is not read
+    gate = asyncio.Event()
+    fake_client.hold = gate
+    await a.send({"type": "user_message", "text": "hello"})
+    for _ in range(100):
+        if fake_client.instances and fake_client.hold is None:
+            break
+        await asyncio.sleep(0.01)
+    b = await connect(client, app.token)
+    await a.wait(lambda m: m["type"] == "replaced")  # B's takeover now waits for A's close
+    c = await connect(client, app.token)
+    await b.wait(lambda m: m["type"] == "replaced")
+    await b.ws.receive(timeout=3)  # B answers its close (A still does not)
+    await c.wait(lambda m: m["type"] == "hello.ok")
+    await attach_virtual(c, runtime="micropython", uid="CCCC")
+    await c.wait(lambda m: m["type"] == "state" and m["device"]["uid"] == "CCCC")
+    await a.ws.close()  # B's takeover goes on
+    await asyncio.sleep(0.2)
+    try:
+        assert app.bridge.device.uid == "CCCC" and app.bridge.connected
+    finally:
+        gate.set()
+        await asyncio.sleep(0.1)
+        if app._identify_task:
+            app._identify_task.cancel()
+            await asyncio.gather(app._identify_task, return_exceptions=True)
 
 
 def _save_script(outcome):

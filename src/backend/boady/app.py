@@ -108,14 +108,17 @@ class App:
             await conn.send({"type": "hello.error", "reason": "bad_token"})
             return False
         old, self.conn = self.conn, conn
+        # the board state changes hands before waiting for the old page: a takeover that waits
+        # for it must not clear what a newer page connected meanwhile (review 2026-12-07 #3)
+        if old is not None and old is not conn:
+            self.bridge.detach_frontend()
+        self.bridge.attach_frontend(self.send)
         if old is not None and old is not conn:
             try:
                 await old.send({"type": "replaced"})
                 await old.close()
             except Exception:
                 pass
-            self.bridge.detach_frontend()
-        self.bridge.attach_frontend(self.send)
         await conn.send({"type": "hello.ok", "version": VERSION})
         # checked again while not logged in: a login made outside boady counts at the next
         # page load (code review #7)
