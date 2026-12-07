@@ -9,7 +9,7 @@
 import type { FrontendMode, Hardware, HardwareCaps, HwSink } from "../adapters/types";
 import { isAndroidApp } from "../android/bridge";
 import { fromBase64, fromUtf8, sleep, toBase64, utf8 } from "./bytes";
-import { hashOnBoard, listFiles, readFile, removeFiles, writeVerified } from "./boardFs";
+import { byName, hashOnBoard, listFiles, readFile, removeFiles, writeVerified } from "./boardFs";
 import { cpAutoreloadOff, cpAutoreloadRestore, cpFinishWrite, cpPrepareWrite, cpRecover, type CpWriteState } from "./cpAccess";
 import * as msc from "./msc";
 import { PlotBuffer } from "./plot";
@@ -565,7 +565,7 @@ export class DeviceManager implements Hardware {
    * on the board is much cheaper than printing the bytes). The drive is read directly.
    */
   private async readAll(signal: AbortSignal, known?: Record<string, string>) {
-    const files: Record<string, string> = {};
+    const files = byName<string>();
     const same: string[] = [];
     const ch = await this.checkedChannel();
     if (ch.channel === "msc") {

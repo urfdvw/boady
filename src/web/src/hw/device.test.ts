@@ -391,3 +391,16 @@ describe("every board connected is counted (review 2026-12-06 round 4 #2)", () =
     await dm.disconnect();
   });
 });
+
+describe("a file named __proto__ (review 2026-12-06 round 4 #3)", () => {
+  it("is read from the drive like any other file", async () => {
+    const { dm } = setup();
+    fakeCircuitPython(dm, { hashlib: true });
+    const root = withDrive(dm);
+    root.children.set("__proto__", new FakeFile("__proto__", utf8("odd name")));
+    const r = await dm.handle("fs.read_all", {}, new AbortController().signal);
+    expect(Object.keys(r.files)).toContain("__proto__");
+    expect(atob(r.files["__proto__"])).toBe("odd name");
+    expect(JSON.parse(JSON.stringify(r)).files["__proto__"]).toBe(r.files["__proto__"]); // as sent to the backend
+  });
+});

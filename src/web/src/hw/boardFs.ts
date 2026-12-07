@@ -5,6 +5,10 @@
 import { fromUtf8, parsePyBytes, pyBytes, pyPath, sha256hex } from "./bytes";
 import { ExecError, type RawRepl } from "./rawRepl";
 
+/** A record keyed by file names: no prototype, so a file named "__proto__" is an entry like
+ *  any other (review 2026-12-06 round 4 #3). */
+export const byName = <T>(): Record<string, T> => Object.create(null);
+
 export interface BoardEntry {
   path: string; // "code.py", "lib/x.mpy" (no leading slash)
   size: number;
@@ -61,7 +65,7 @@ export async function hashOnBoard(r: RawRepl, paths: string[]): Promise<Record<s
     if (e instanceof ExecError) return null;
     throw e;
   }
-  const out: Record<string, string> = {};
+  const out = byName<string>();
   for (const p of paths) {
     const res = await r.exec(
       `h=hashlib.sha256()\nwith open(${pyPath("/" + p)},'rb') as f:\n while 1:\n  b=f.read(512)\n  if not b:break\n  h.update(b)\nprint(''.join('%02x'%c for c in h.digest()))`,
@@ -75,7 +79,7 @@ export async function hashOnBoard(r: RawRepl, paths: string[]): Promise<Record<s
 export async function hashFiles(r: RawRepl, paths: string[]): Promise<Record<string, string>> {
   const onBoard = await hashOnBoard(r, paths);
   if (onBoard) return onBoard;
-  const out: Record<string, string> = {};
+  const out = byName<string>();
   for (const p of paths) out[p] = await sha256hex(await readFile(r, p));
   return out;
 }

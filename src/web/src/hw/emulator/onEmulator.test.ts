@@ -281,6 +281,21 @@ for (const runtime of ["micropython", "circuitpython"] as const) {
       await apply({}, ["dir/x.py"]);
     }, 240000);
 
+    it("a file named __proto__ saves, verifies and reads back (review 2026-12-06 round 4 #3)", async () => {
+      const names = ["__proto__", "lib/__proto__"];
+      const files = Object.fromEntries(names.map((n, i) => [n, toBase64(utf8(`proto ${i}`))]));
+      const res = await dm.handle("fs.apply", { files, delete: [] }, signal());
+      expect([...res.written].sort()).toEqual([...names].sort());
+      const all = (await dm.handle("fs.read_all", {}, signal())).files;
+      for (const [i, n] of names.entries()) expect(fromUtf8(fromBase64(all[n] ?? "")), n).toBe(`proto ${i}`);
+      expect(JSON.parse(JSON.stringify(all))["__proto__"]).toBe(all["__proto__"]);
+      const known = JSON.parse(JSON.stringify(Object.fromEntries(await Promise.all(names.map(async (n) => [n, await sha256hex(fromBase64(files[n]))])))));
+      const cmp = await dm.handle("fs.read_all", { known }, signal());
+      if (runtime === "micropython") expect([...cmp.same].sort()).toEqual([...names].sort());
+      else expect(Object.keys(cmp.files)).toContain("__proto__"); // no hashlib: read again
+      await dm.handle("fs.apply", { files: {}, delete: names }, signal());
+    }, 240000);
+
     it("file names with a line break, quotes or non-ASCII letters list and read back (review 2026-12-06 round 3 #10)", async () => {
       // CircuitPython's FAT drive refuses quotes and control characters in names; MicroPython's
       // littlefs takes them
