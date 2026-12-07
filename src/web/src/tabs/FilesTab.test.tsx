@@ -1423,3 +1423,17 @@ it("a tab opened again while the closed tab's delete is on its way waits for it;
   expect(b.writes).toEqual(["v1 old NEW"]); // only the open tab writes
   again.close();
 });
+
+for (const strict of [false, true]) {
+  it(`a draft from before is restored and written${strict ? " under StrictMode" : ""} (review 2026-12-07 round 2 #2)`, async () => {
+    const pid = `files-restore-strict-${strict}`;
+    const disk = { text: "v1" };
+    const b = fake(pid, disk);
+    setOpen(pid, { path: "src/code.py", file: { text: "v1" }, text: "unwritten draft", saved: "v1" });
+    const host = render(b, true, strict);
+    await act(async () => sleep(650));
+    expect(editorText(host)).toBe("unwritten draft");
+    expect(disk.text).toBe("unwritten draft");
+    await settleWrites(pid);
+  });
+}

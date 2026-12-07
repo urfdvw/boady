@@ -187,6 +187,10 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
       // commits after the tab closed, until a Files tab opens again and takes it over
       // (review 2026-12-05 #6, P2)
       const unsettled = hold();
+      // the restore of this run, not of the next: under StrictMode the next setup restores
+      // again, waiting for this cleanup's job, which must not wait for it in turn (review
+      // 2026-12-07 round 2 #2)
+      const restoring = restoreP.current;
       const s = saver.current;
       const pid = storedFor.current;
       s?.dispose();
@@ -217,7 +221,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
         if (!unsettled) return;
         // a restore still on its way when the tab closed goes on: it writes the draft over the
         // version it was typed on, or leaves it in conflict or kept; the check follows it
-        await restoreP.current;
+        await restoring;
         const late = saver.current;
         if (late && late !== s) await late.settle();
         const why = hold();
