@@ -359,3 +359,35 @@ describe("the drive checked for the board is the one used to the end (review 202
     expect(atob(r.files["a.py"])).toBe("a.py");
   });
 });
+
+describe("every board connected is counted (review 2026-12-06 round 4 #2)", () => {
+  it("a virtual board and a real one each count, so a start begun before them knows it is stale", async () => {
+    const { dm } = setup();
+    const before = dm.connections;
+    const link = { info: {}, port: null, onData: () => {}, onLost: () => {}, onSaveError: () => {}, write: async () => {}, close: async () => {} };
+    await dm.connectEmulator(link as any, { id: "vb", name: "v", uid: "AB", runtime: "micropython", version: "1.29.0", mpy: 6 });
+    expect(dm.connections).toBe(before + 1);
+    await dm.disconnect();
+    const port = {
+      getInfo: () => ({ usbVendorId: 0x2e8a, usbProductId: 5 }),
+      open: async () => {},
+      setSignals: async () => {},
+      close: async () => {},
+      readable: new ReadableStream<Uint8Array>({ start() {} }),
+      writable: new WritableStream<Uint8Array>(),
+    };
+    (globalThis as any).navigator ??= {};
+    const nav = globalThis.navigator as any;
+    const serial = nav.serial;
+    nav.serial = { getPorts: async () => [port] };
+    dm.caps = { ...dm.caps, serial: true };
+    try {
+      await dm.autoConnect();
+    } finally {
+      nav.serial = serial;
+    }
+    expect(dm.attached).toBe(true);
+    expect(dm.connections).toBe(before + 2);
+    await dm.disconnect();
+  });
+});

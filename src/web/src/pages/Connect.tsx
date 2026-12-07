@@ -219,8 +219,14 @@ export function VirtualBoards({ dm, onBack }: { dm: DeviceManager; onBack?: () =
   const [error, setError] = useState<string | null>(null);
 
   const reload = async () => setList(await (await boards()).listBoards());
+  // false once the page is left: a start still on its way then stops its emulator
+  const shown = useRef(true);
   useEffect(() => {
+    shown.current = true;
     reload().catch((e) => setError(String(e?.message || e)));
+    return () => {
+      shown.current = false;
+    };
   }, []);
 
   const run = async (label: string, fn: () => Promise<void>) => {
@@ -254,7 +260,14 @@ export function VirtualBoards({ dm, onBack }: { dm: DeviceManager; onBack?: () =
   const connect = (b: VirtualBoard) =>
     run(`connect-${b.id}`, async () => {
       const m = await boards();
+      const seq = dm.connections;
       const link = await m.startBoard(b);
+      if (!shown.current || dm.connections !== seq) {
+        // the page was left, or another board connected meanwhile: this start is stale, its
+        // emulator is stopped instead of taking the connection over (review 2026-12-06 round 4 #2)
+        await link.close().catch(() => {});
+        return;
+      }
       const info = await dm.connectEmulator(link, { id: b.id, name: b.name, uid: b.uid, runtime: b.runtime, version: b.version, mpy: b.mpy });
       if (info.version !== b.version) await m.putBoard({ ...b, version: info.version, mpy: info.mpy });
     });

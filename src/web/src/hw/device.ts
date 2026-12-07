@@ -160,7 +160,12 @@ export class DeviceManager implements Hardware {
    * firmware's version is unknown until its first start: it is read from the board
    * here (``sys.implementation``) and returned, for the caller to keep.
    */
+  /** Boards connected so far (real or virtual): a virtual board's start begun before another
+   *  board connected is stale and does not take over (review 2026-12-06 round 4 #2). */
+  connections = 0;
+
   async connectEmulator(link: SerialLink, info: VirtualInfo): Promise<VirtualInfo> {
+    this.connections++;
     await this.disconnect();
     this.chosen = [];
     this.conns = { repl: link };
@@ -305,6 +310,7 @@ export class DeviceManager implements Hardware {
         return;
       }
       this.conns = { repl, ...(data ? { data } : {}) };
+      this.connections++;
       this.error = null;
       this.announce();
       // after the announcement: data kept since open (a banner) goes to the backend now
