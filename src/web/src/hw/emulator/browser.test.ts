@@ -416,3 +416,30 @@ describe("GPIO levels sent before the board's link exists (review 2026-12-06 rou
     expect(link.pins).toEqual({ levels: (1 << 14) | (1 << 3), outputs: 1 << 14 });
   });
 });
+
+describe("a flash image the worker does not send in time (review 2026-12-06 round 4 #5)", () => {
+  it("is reported as not saved; a worker that died is reported as lost instead", async () => {
+    for (const how of ["no answer", "worker died"]) {
+      const w = new FakeWorker();
+      const host = new WorkerHost(w, { readyMs: 1000, flashMs: 30 });
+      const link = new EmulatorLink(host, { runtime: "micropython", firmware: "x", board: "vb-late" }, async () => {});
+      const errors: (string | null)[] = [];
+      let lost = 0;
+      link.onSaveError = (e) => void errors.push(e);
+      link.onLost = () => void lost++;
+      w.reply({ type: "ready" });
+      await host.ready();
+      const done = link.checkpoint();
+      if (how === "worker died") w.crash("boom");
+      await done;
+      if (how === "no answer") {
+        expect(errors.length).toBe(1);
+        expect(errors[0]).toMatch(/^flash_not_saved: .*no flash image/);
+        expect(lost).toBe(0);
+      } else {
+        expect(errors).toEqual([]);
+        expect(lost).toBe(1);
+      }
+    }
+  });
+});

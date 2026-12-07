@@ -111,8 +111,13 @@ export class EmulatorLink implements SerialLink, EmulatorPins {
     let flash: Uint8Array;
     try {
       flash = await this.host.flash();
-    } catch {
-      return; // the emulator is going away: onLost reports it
+    } catch (e: any) {
+      if (this.closed) return; // the emulator went away: onLost (or close) reports it
+      // no image in time from a running emulator: nothing was saved, and the user is told
+      // (review 2026-12-06 round 4 #5)
+      const msg = String(e?.message || e);
+      this.onSaveError(msg.startsWith("flash_not_saved") ? msg : `flash_not_saved: ${msg}`);
+      return;
     }
     try {
       await this.save(flash);
