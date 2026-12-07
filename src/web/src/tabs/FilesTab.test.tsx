@@ -1319,3 +1319,59 @@ for (const when of ["after the failed delete", "while the delete is on its way"]
     expect(editorText(host)).toBe("v1 NEW");
   });
 }
+
+it("a delete that fails after its tab was closed writes nothing: the edits of a tab opened again stay (review 2026-12-06 round 4 #1)", async () => {
+  const disk = { text: "v1" };
+  const b = fake("files-del-late", disk);
+  let fail!: () => void;
+  const action = b.action;
+  b.action = async (name: string, p: any) => {
+    if (name === "file.delete") {
+      await new Promise<void>((r) => (fail = r));
+      throw new Error("PermissionError: read-only");
+    }
+    return action(name, p);
+  };
+  const mount = () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() =>
+      root.render(
+        <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+          <FilesTab backend={b as unknown as Backend} landscape />
+        </I18nContext.Provider>,
+      ),
+    );
+    return {
+      host,
+      close: () => {
+        act(() => root.unmount());
+        host.remove();
+      },
+    };
+  };
+  const first = mount();
+  await click(first.host, "code.py");
+  const confirm = window.confirm;
+  window.confirm = () => true;
+  try {
+    await act(async () => (first.host.querySelector(`button[title="${translate("en", "files.delete")}"]`) as HTMLElement).click());
+  } finally {
+    window.confirm = confirm;
+  }
+  await act(async () => sleep(10));
+  await typeEnd(first.host, " old");
+  first.close(); // while the delete is on its way
+  const again = mount();
+  for (let i = 0; i < 50 && editorText(again.host) === null; i++) await act(async () => sleep(10));
+  if (editorText(again.host) === null) await click(again.host, "code.py");
+  await typeEnd(again.host, " NEW");
+  await act(async () => sleep(500)); // written
+  const latest = editorText(again.host)!;
+  expect(disk.text).toBe(latest);
+  await act(async () => fail()); // the old delete fails now
+  await act(async () => sleep(500));
+  expect(disk.text).toBe(latest);
+  again.close();
+});

@@ -102,6 +102,9 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
   const [kept, setKept] = useState<string | null>(initial?.kept ?? null);
   const keptRef = useRef(kept);
   keptRef.current = kept;
+  // false once the tab is closed: an answer that comes later (a failed delete) leaves the file
+  // to the tab opened since (review 2026-12-06 round 4 #1)
+  const mounted = useRef(true);
   /** Why the open file may not be left yet, or null. */
   const hold = (): string | null => {
     const p = live.current.path;
@@ -172,6 +175,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
       if (why) throw new Error(why);
     });
     return () => {
+      mounted.current = false;
       off();
       // a draft left unsettled (restore failed, in conflict, kept edits) keeps refusing
       // commits after the tab closed, until a Files tab opens again and takes it over
@@ -443,7 +447,7 @@ export function FilesTab({ backend, landscape }: { backend: Backend; landscape: 
       } catch (e) {
         // the file is still there: the editor writes it again, also what was typed meanwhile
         // (review 2026-12-06 round 3 #2)
-        if (s && !saver.current && live.current.path === p) {
+        if (s && mounted.current && !saver.current && live.current.path === p) {
           saver.current = s;
           s.edit(live.current.text);
           setTick((n) => n + 1);
