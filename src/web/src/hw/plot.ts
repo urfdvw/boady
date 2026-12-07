@@ -13,17 +13,32 @@ export function parsePlotLine(line: string): number[] | null {
   return parts.map(Number);
 }
 
+/** The longest line that can be a point; a longer one is skipped up to its line break, so a
+ *  stream without line breaks does not grow the buffer (review 2026-12-06 round 3 #8). */
+export const PLOT_LINE_MAX = 4096;
+
 /** Splits a stream into complete lines and keeps the last N points. */
 export class PlotBuffer {
   points: number[][] = [];
   private partial = "";
+  /** inside a line longer than PLOT_LINE_MAX: dropped until its line break */
+  private skipping = false;
   constructor(private max = 500) {}
 
   feed(text: string): boolean {
     const chunks = (this.partial + text).split(/\r?\n|\r/);
     this.partial = chunks.pop() ?? "";
+    if (this.skipping && chunks.length) {
+      chunks.shift(); // the end of the long line
+      this.skipping = false;
+    }
+    if (this.skipping || this.partial.length > PLOT_LINE_MAX) {
+      this.partial = "";
+      this.skipping = true;
+    }
     let added = false;
     for (const line of chunks) {
+      if (line.length > PLOT_LINE_MAX) continue;
       const v = parsePlotLine(line);
       if (v) {
         this.points.push(v);
@@ -37,5 +52,6 @@ export class PlotBuffer {
   clear(): void {
     this.points = [];
     this.partial = "";
+    this.skipping = false;
   }
 }
