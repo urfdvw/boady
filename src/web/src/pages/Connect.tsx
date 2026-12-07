@@ -4,7 +4,7 @@ import type { Backend } from "../backend";
 import type { DeviceManager } from "../hw/device";
 import type { Runtime, VirtualBoard } from "../hw/emulator/browser";
 import { translateError, useI18n } from "../i18n";
-import { useDevice } from "../tabs/HardwareTabs";
+import { useDevice } from "../hw/useDevice";
 
 const boards = () => import("../hw/emulator/browser"); // loaded only when virtual boards are used
 

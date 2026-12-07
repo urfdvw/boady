@@ -29,7 +29,7 @@ import {
   type View,
 } from "../hw/emulator/parts";
 import { useI18n } from "../i18n";
-import { useDevice } from "./HardwareTabs";
+import { useDevice } from "../hw/useDevice";
 
 const NO_PINS: PinState = { levels: 0, outputs: 0 };
 const noSubscribe = () => () => {};

@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Backend } from "../backend";
 import { I18nContext, translate } from "../i18n";
-import { LibraryTab } from "./HardwareTabs";
+import { LibraryTab } from "./LibraryTab";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

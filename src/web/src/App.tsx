@@ -14,7 +14,11 @@ import { Offline, Pairing } from "./pages/Status";
 import { ChatTab } from "./tabs/ChatTab";
 import { FilesTab } from "./tabs/FilesTab";
 import { EmulatorTab } from "./tabs/EmulatorTab";
-import { DeviceTab, LibraryTab, PlotTab, SerialTab, useDevice } from "./tabs/HardwareTabs";
+import { useDevice } from "./hw/useDevice";
+import { DeviceTab } from "./tabs/DeviceTab";
+import { LibraryTab } from "./tabs/LibraryTab";
+import { PlotTab } from "./tabs/PlotTab";
+import { SerialTab } from "./tabs/SerialTab";
 import { SettingsTab } from "./tabs/SettingsTab";
 import { VersionTab } from "./tabs/VersionTab";
 

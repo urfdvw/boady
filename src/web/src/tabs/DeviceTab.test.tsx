@@ -8,7 +8,7 @@ import type { Backend } from "../backend";
 import type { DeviceManager } from "../hw/device";
 import { I18nContext, translate } from "../i18n";
 import { addWriter } from "../state/drafts";
-import { DeviceTab } from "./HardwareTabs";
+import { DeviceTab } from "./DeviceTab";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

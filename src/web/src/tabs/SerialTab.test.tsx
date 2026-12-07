@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Backend } from "../backend";
 import type { DeviceManager } from "../hw/device";
 import { I18nContext, translate } from "../i18n";
-import { SerialTab } from "./HardwareTabs";
+import { SerialTab } from "./SerialTab";
 
 vi.mock("../components/XtermConsole", () => ({ XtermConsole: () => <div className="xterm-stub" /> }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
