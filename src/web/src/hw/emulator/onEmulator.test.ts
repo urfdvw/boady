@@ -34,10 +34,13 @@ function identifyStopKeys(): string[] {
   return keys.map((k) => (k === "`\\r`" ? "\r" : String.fromCharCode(parseInt(k.slice(3, 5), 16))));
 }
 
-/** The writes of the agent's system prompt step that stops the program and reaches >>>, in order. */
+/** The writes of the agent's system prompt step that stops the program and reaches >>>, in order:
+ *  from the prompt as the backend puts it together (common notes, then the runtime's). */
 function agentStopWrites(runtime: string): string[] {
-  const md = read(`../prompts/system/${runtime}.md`).toString();
-  const step = md.split("\n").find((l) => l.startsWith("- **Stopping the program"))!;
+  const md = `${read("../prompts/system/common.md")}\n\n${read(`../prompts/system/${runtime}.md`)}`;
+  const steps = md.split("\n").filter((l) => l.includes("**Stopping the program"));
+  expect(steps).toHaveLength(1);
+  const step = steps[0];
   return [...step.matchAll(/write_repl\("([^"]*)"\)/g)].map((m) =>
     m[1].replace(/\\x([0-9a-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\r/g, "\r"),
   );
