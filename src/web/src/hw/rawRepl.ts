@@ -94,6 +94,9 @@ export class RawRepl {
       await this.out.write(bytes.subarray(i, i + 256));
       await sleep(10);
     }
+    // a Stop that came while the last bytes went out: the command is not run (Ctrl-D runs it;
+    // review 2026-12-06 round 3 #4)
+    this.check();
     await this.out.write(utf8("\x04"));
     const ok = await this.readExact(2, timeoutMs);
     if (fromUtf8(ok) !== "OK") throw new ReplError(`could not exec command (response: ${JSON.stringify(fromUtf8(ok))})`);

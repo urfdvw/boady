@@ -300,6 +300,27 @@ describe("a sync cancelled while it waits for the port (review 2026-12-05 #4, P2
     await expect(r.enter()).rejects.toThrow("cancelled");
     expect(sent).toEqual([]);
   });
+
+  it("a command cancelled after its last bytes went out is not run: no Ctrl-D (review 2026-12-06 round 3 #4)", async () => {
+    for (const size of [10, 600]) {
+      const sent: string[] = [];
+      const ac = new AbortController();
+      const code = "open('made.txt','w').close()".padEnd(size, " ");
+      const r = new RawRepl(
+        {
+          write: async (b: Uint8Array) => {
+            sent.push(fromUtf8(b));
+            if (sent.join("").endsWith(code)) ac.abort(); // Stop arrives while the last chunk settles
+          },
+        },
+        ac.signal,
+      );
+      r.feed(utf8(">"));
+      await expect(r.exec(code)).rejects.toThrow("cancelled");
+      expect(sent.join("")).toBe(code);
+      expect(sent.join("")).not.toContain("\x04");
+    }
+  });
 });
 
 describe("the drive checked for the board is the one used to the end (review 2026-12-06 round 3 #1)", () => {
