@@ -180,14 +180,18 @@ export class DeviceManager implements Hardware {
     };
     this.error = null;
     if (!info.version) {
+      // another board may connect while the firmware is asked: this start then leaves the
+      // connection alone, whatever its answer (review 2026-12-07 round 2 #3)
       try {
         const found = await this.probeImplementation();
         if (found.runtime !== info.runtime) throw new Error(`uf2_runtime_mismatch: ${found.runtime}`);
         info = { ...info, version: found.version, mpy: found.mpy };
       } catch (e) {
+        if (this.conns.repl !== link) return info;
         await this.disconnect();
         throw e;
       }
+      if (this.conns.repl !== link) return info;
     }
     this.virtual = info;
     this.announce();

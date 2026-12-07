@@ -360,6 +360,36 @@ describe("the drive checked for the board is the one used to the end (review 202
   });
 });
 
+describe("a virtual board asked for its firmware while another board connects (review 2026-12-07 round 2 #3)", () => {
+  const link = (name: string, closed: string[]) => ({ info: {}, port: null, emulated: { runtime: "micropython", firmware: name }, onData: () => {}, onLost: () => {}, write: async () => {}, close: async () => void closed.push(name) });
+  for (const outcome of ["fails", "answers"] as const) {
+    it(`an answer that ${outcome} late leaves the board connected since alone`, async () => {
+      const { dm, sent } = setup();
+      const closed: string[] = [];
+      let answer!: (ok: boolean) => void;
+      // the uploaded firmware's first start: its version is asked over the raw REPL
+      (dm as any).probeImplementation = () =>
+        new Promise((resolve, reject) => (answer = (ok) => (ok ? resolve({ runtime: "micropython", version: "1.28.0", mpy: 6 }) : reject(new Error("port closed")))));
+      const a = link("A", closed);
+      const old = dm.connectEmulator(a as any, { id: "A", name: "A", uid: "AAAA", runtime: "micropython", version: null, mpy: null }).catch((e) => e);
+      await new Promise((r) => setTimeout(r, 0));
+      const b = link("B", closed);
+      await dm.connectEmulator(b as any, { id: "B", name: "B", uid: "BBBB", runtime: "micropython", version: "1.29.0", mpy: 6 });
+      expect(closed).toEqual(["A"]); // B's connection closed A's
+      answer(outcome === "answers");
+      const got = await old;
+      expect(got).not.toBeInstanceOf(Error); // nothing to report: that start is over
+      expect(dm.conns.repl).toBe(b);
+      expect(closed).toEqual(["A"]);
+      expect(dm.virtual?.uid).toBe("BBBB");
+      const attached = sent.filter((m) => m.type === "device.attached" || m.type === "device.detached");
+      expect(attached.at(-1)).toMatchObject({ type: "device.attached", virtual: { uid: "BBBB" } });
+      expect(attached.filter((m) => m.virtual?.uid === "AAAA")).toEqual([]);
+      await dm.disconnect();
+    });
+  }
+});
+
 describe("every board connected is counted (review 2026-12-06 round 4 #2)", () => {
   it("a virtual board and a real one each count, so a start begun before them knows it is stale", async () => {
     const { dm } = setup();
