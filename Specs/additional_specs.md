@@ -249,6 +249,14 @@ Phase 1 does not depend on any pre-check result (desktop, no hardware), so it wa
 - *Board listing over serial (amends D26):* names are printed as Python bytes and decoded on the page, so any name the board's filesystem allows (line breaks, quotes, non-ASCII on MicroPython's littlefs) lists and reads back; CircuitPython's FAT drive refuses quotes and control characters itself.
 - *Board diff (amends D53):* a last line without a newline ends with git's `\ No newline at end of file` marker, as `git diff` shows it.
 
+**D69 — Fixes from the review of 2026-12-06 at `b976956`.** Behaviour rules that changed or were made explicit:
+- *Files tab delete (amends D68):* only a tab still open takes its autosave back when a delete fails; a delete that fails after its tab closed writes nothing, so the edits of a Files tab opened since stay.
+- *Virtual board start (amends D52, D60):* a start that finishes after its page was left, or after another board (real or virtual) connected, stops its emulator and connects nothing (`DeviceManager.connections` counts connections).
+- *File names (amends D68):* records keyed by board file names have no prototype, so a file named `__proto__` saves, verifies and reads back like any other.
+- *Library tab (amends D68):* the list read again after a file change (the watcher) keeps the outcome of the last change for the same project; another project starts with no note.
+- *Virtual board saving (amends D59):* a flash image the worker does not send in time while the board runs is shown as `flash_not_saved`; only an emulator that went away stays quiet (its loss is reported).
+- *Library downloads (amends the code review #36 rule in `mip_mirror.py`):* the HTTPS connection resolves the host itself, refuses any non-public address and connects to the address it checked, so a second DNS answer cannot reach the local network; through a proxy only the URL check applies.
+
 ## Open items for Master (verification and confirmation)
 
 Everything that so far could only be checked by Master, in one place (collected 2026-12-03 from every report). Detailed steps are in the checklists below; items without a checklist have their steps here.
