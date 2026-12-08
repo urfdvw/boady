@@ -109,7 +109,27 @@ async def test_stream_deltas_errors_and_turn_end(project):
     assert s.running is False and ended == [True]
 
 
-async def test_stream_crash_ends_the_turn(project):
+class Ending:
+    """A client whose messages end: Claude Code exited (EOF) or sent what could not be read."""
+
+    def __init__(self, error: str | None = None):
+        self.error = error
+        self.disconnected = 0
+
+    async def receive_messages(self):
+        if self.error:
+            raise RuntimeError(self.error)
+        return
+        yield  # pragma: no cover
+
+    async def disconnect(self):
+        self.disconnected += 1
+
+
+@pytest.mark.parametrize("error", ["cli died", None])
+async def test_a_stream_that_ends_ends_the_turn_and_shuts_its_client(project, error):
+    """Review 2026-12-07 round 3 #7: an end of the stream (EOF) left the turn running (every
+    message after it was busy), and a broken stream forgot its client without shutting it."""
     events: list[dict] = []
     s = session(project, emit=events)
     ended = []
@@ -117,18 +137,44 @@ async def test_stream_crash_ends_the_turn(project):
     async def on_end():
         ended.append(True)
 
-    class Broken:
-        async def receive_messages(self):
-            raise RuntimeError("cli died")
-            yield  # pragma: no cover
-
     s.on_turn_end = on_end
-    s.client = Broken()
+    s.client = c = Ending(error)
     s.running = True
     await s._read_loop()
     assert s.client is None and s.running is False and ended == [True]
-    assert any(e.get("item", {}).get("text") == "Claude Code stopped: cli died" for e in events)
+    assert c.disconnected == 1
+    text = f"Claude Code stopped: {error}" if error else "Claude Code stopped."
+    assert any(e.get("item", {}).get("text") == text for e in events)
     assert events[-1] == {"kind": "turn_end", "result": {"is_error": True, "subtype": "crash"}}
+
+
+async def test_a_stream_that_ends_between_turns_shuts_its_client_quietly(project):
+    events: list[dict] = []
+    s = session(project, emit=events)
+    s.client = c = Ending()
+    await s._read_loop()
+    assert s.client is None and c.disconnected == 1 and events == []
+
+
+async def test_a_message_sent_while_the_ended_client_shuts_is_not_ended(project):
+    """The client is forgotten before it is shut: a turn started meanwhile (on a new client)
+    is not the one that ended."""
+    events: list[dict] = []
+    s = session(project, emit=events)
+    gate = asyncio.Event()
+
+    class Slow(Ending):
+        async def disconnect(self):
+            await gate.wait()
+
+    s.client = Slow()
+    reader = asyncio.create_task(s._read_loop())
+    await asyncio.sleep(0.01)
+    assert s.client is None
+    s.running = True  # a new turn began
+    gate.set()
+    await reader
+    assert s.running is True and not [e for e in events if e["kind"] == "turn_end"]
 
 
 async def test_claude_md_through_a_link_is_not_loaded(project, tmp_path):

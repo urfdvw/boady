@@ -329,21 +329,37 @@ class AgentSession:
         await self.emit({"kind": "item", "item": item})
 
     async def _read_loop(self) -> None:
-        assert self.client is not None
+        client = self.client
+        assert client is not None
+        error: Exception | None = None
         try:
-            async for msg in self.client.receive_messages():
+            async for msg in client.receive_messages():
                 await self._handle(msg)
         except asyncio.CancelledError:
             raise
         except Exception as e:
             log.exception("agent stream failed")
-            await self._add({"id": _new_id(), "kind": "notice", "level": "error", "text": f"Claude Code stopped: {e}"})
-            self.client = None
-            if self.running:
-                self.running = False
-                await self.emit({"kind": "turn_end", "result": {"is_error": True, "subtype": "crash"}})
-                if self.on_turn_end:
-                    await self.on_turn_end()
+            error = e
+        await self._stream_ended(client, error)
+
+    async def _stream_ended(self, client: Any, error: Exception | None) -> None:
+        """The client's messages ended: Claude Code exited (the stream just ends) or its
+        output could not be read. Either way the client is shut and forgotten (the next
+        message starts a new one) and a running turn ends (review 2026-12-07 round 3 #7)."""
+        self.client, self._reader = None, None  # still ours: close() cancels this task first
+        running = self.running  # a message sent from now on is a new turn: never ended here
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+        if error is not None or running:
+            text = f"Claude Code stopped: {error}" if error is not None else "Claude Code stopped."
+            await self._add({"id": _new_id(), "kind": "notice", "level": "error", "text": text})
+        if running:
+            self.running = False
+            await self.emit({"kind": "turn_end", "result": {"is_error": True, "subtype": "crash"}})
+            if self.on_turn_end:
+                await self.on_turn_end()
 
     async def _handle(self, msg: Any) -> None:
         if isinstance(msg, StreamEvent):
