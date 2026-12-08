@@ -3,12 +3,14 @@
 import asyncio
 import base64
 import json
+import subprocess
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, ToolResultBlock, ToolUseBlock, UserMessage
 
 from boady import agent as agent_mod
+from boady import gitops
 from boady import projects
 from boady.app import App
 from boady.server import make_app
@@ -495,7 +497,29 @@ async def test_file_and_git_actions(env):
         r = await ws.action(removed, {}, removed)
         assert not r["ok"] and "unknown action" in r["error"], removed
     p = await ws.action("git.pull", {}, "p")
-    assert not p["ok"] and "no_remote" in p["error"]
+    assert not p["ok"] and p["error"] == "no_remote"  # a code the page translates
+
+
+async def test_a_conflicted_pull_is_an_error_and_the_page_sees_the_pulled_commits(env, tmp_path):
+    """git pull --autostash exits 0 when uncommitted edits conflict with the pulled commits;
+    the page is told with a code it translates, and gets the new state (the watcher sees the
+    changed files; review 2026-12-07 round 3 #5)."""
+    app, client = env
+    ws = await connect(client, app.token)
+    pid = await board_and_project(ws, "pc")
+    root = app.table.get(pid).path
+    bare, other = tmp_path / "remote.git", tmp_path / "other"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
+    subprocess.run(["git", "remote", "add", "origin", str(bare)], cwd=root, check=True)
+    await gitops.push(root)
+    subprocess.run(["git", "clone", "-q", str(bare), str(other)], check=True)
+    (other / "src" / "code.py").write_text("from the other machine\n")
+    await gitops.commit_push(other, "elsewhere")
+    (root / "src" / "code.py").write_text("typed here\n")
+    p = await ws.action("git.pull", {}, "p")
+    assert not p["ok"] and p["error"].startswith("pull_conflict: src/code.py")
+    st = await ws.wait(lambda m: m["type"] == "state" and any(c["subject"] == "elsewhere" for c in m["git"]["log"]))
+    assert any(c["path"] == "src/code.py" for c in st["git"]["status"])
 
 
 async def test_file_create_delete_rename(env):

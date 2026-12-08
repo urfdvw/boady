@@ -352,6 +352,7 @@
   "err.nothing_to_commit": "没有可提交的改动。",
   "err.no_remote": "这个项目没有远端。",
   "err.pull_not_ff": "远端与本地历史分叉了；请让 Claude 合并。",
+  "err.pull_conflict": "已拉取，但你未提交的修改与拉取的内容冲突；下列文件里现在有冲突标记（你的修改也保存在 git stash 里）。请让 Claude 解决冲突。",
   "err.invalid_token": "这不是 Claude 长期令牌（应以 sk-ant-oat 开头）。",
   "err.not_started": "请重新开始登录。",
   "err.invalid_code": "请粘贴登录后显示的代码。",

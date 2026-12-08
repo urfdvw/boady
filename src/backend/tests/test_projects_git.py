@@ -267,7 +267,7 @@ async def test_pull_fast_forward_and_not(tmp_path):
     await gitops.commit_push(a, "a again")
     (b / "DESIGN.md").write_text("b local commit\n")
     await gitops.commit(b, "b commits")
-    with pytest.raises(Exception, match="pull_not_ff"):
+    with pytest.raises(ValueError, match="^pull_not_ff$"):
         await gitops.pull(b)
 
 
@@ -279,6 +279,19 @@ async def test_pull_keeps_uncommitted_edits(tmp_path):
     await gitops.pull(b)
     assert (b / "DESIGN.md").read_text() == "uncommitted\n"
     assert (b / "src" / "code.py").read_text() == "from a\n"
+
+
+async def test_pull_reports_uncommitted_edits_that_conflict(tmp_path):
+    """git pull --autostash exits 0 when the stash does not apply cleanly; the files hold
+    conflict markers then (review 2026-12-07 round 3 #5)."""
+    a, b = await _remote_pair(tmp_path)
+    (a / "src" / "code.py").write_text("from a\n")
+    await gitops.commit_push(a, "a")
+    (b / "src" / "code.py").write_text("uncommitted in b\n")
+    with pytest.raises(Exception, match=r"^pull_conflict: src/code\.py$"):
+        await gitops.pull(b)
+    assert "<<<<<<<" in (b / "src" / "code.py").read_text()
+    assert "uncommitted in b" in (b / "src" / "code.py").read_text()
 
 
 async def test_commit_push_message_typed_generated_and_no_remote(tmp_path):

@@ -130,15 +130,24 @@ async def push(repo: Path) -> str:
 
 
 async def pull(repo: Path) -> str:
-    """``git pull --ff-only --autostash`` from the tracked upstream (the main branch)."""
+    """``git pull --ff-only --autostash`` from the tracked upstream (the main branch).
+
+    Uncommitted changes that conflict with the pulled commits: git still exits 0 (the
+    commits are taken, the stash stays in ``git stash list``) and leaves conflicted files
+    with markers. That is reported as ``pull_conflict`` with the files (review 2026-12-07
+    round 3 #5). Errors start with their code, for the page to translate (they were
+    prefixed with ``git:`` before and never translated)."""
     if not await remotes(repo):
-        raise ProcError(["git"], _fake("no_remote: this project has no remote"))
+        raise ValueError("no_remote")
     res = await run([*GIT, "pull", "--ff-only", "--autostash"], cwd=repo, timeout=600)
     out = (res.stdout + res.stderr).strip()
+    conflicted = [f for f in (await git(repo, "diff", "--name-only", "--diff-filter=U", "-z")).split("\0") if f]
+    if conflicted:
+        raise ValueError("pull_conflict: " + ", ".join(conflicted))
     if not res.ok:
         low = out.lower()
         if "not possible to fast-forward" in low or "diverg" in low or "non-fast-forward" in low:
-            raise ProcError(["git"], _fake("pull_not_ff: local and remote both have new commits; ask Claude to merge them"))
+            raise ValueError("pull_not_ff")
         raise ProcError(["git"], _fake(out or f"git pull failed ({res.code})"))
     return out
 

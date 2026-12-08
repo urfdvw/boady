@@ -27,6 +27,9 @@ describe("i18n", () => {
       "Could not identify the board. (You've hit your 5-hour limit)",
     );
     expect(translateError("zh", "case_collision: the board has both 'a.py' and 'A.py'")).toContain("'a.py' and 'A.py'");
+    // a pull whose stashed changes conflict names the files (review 2026-12-07 round 3 #5)
+    expect(translateError("en", "pull_conflict: src/code.py, lib/a.py")).toBe(`${translate("en", "err.pull_conflict")} (src/code.py, lib/a.py)`);
+    expect(translateError("zh", "pull_not_ff")).toBe(translate("zh", "err.pull_not_ff"));
   });
 
   it("translates backend notices (review 10, coverage)", () => {

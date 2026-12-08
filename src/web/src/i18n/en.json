@@ -352,6 +352,7 @@
   "err.nothing_to_commit": "Nothing to commit.",
   "err.no_remote": "This project has no remote.",
   "err.pull_not_ff": "The remote and the local history diverged; ask Claude to merge.",
+  "err.pull_conflict": "Pulled, but your uncommitted changes conflict with the pulled ones; these files now hold conflict markers (your changes are also kept in git stash). Ask Claude to resolve them.",
   "err.invalid_token": "That is not a Claude long-lived token (it starts with sk-ant-oat).",
   "err.not_started": "Start the sign-in again.",
   "err.invalid_code": "Paste the code shown after signing in.",
