@@ -451,6 +451,7 @@ function virtualLink(name: string, log: string[], close?: Promise<void>) {
   };
 }
 const vinfo = (id: string) => ({ id, name: id, uid: `${id}${id}`, runtime: "micropython", version: "1.29.0", mpy: 6 });
+const deviceMessages = (sent: any[]) => sent.filter((m) => m.type === "device.attached" || m.type === "device.detached").map((m) => m.virtual?.id ?? m.type);
 
 describe("a save that waits for the flash checkpoint restarts only its own board (review 2026-12-07 round 3 #1)", () => {
   it("another board connects as the last step ends: the board written is the one saved", async () => {
@@ -497,6 +498,73 @@ describe("a save that waits for the flash checkpoint restarts only its own board
       expect(res.restarted).toBe(restarted);
       expect(state.sent.slice(sentBefore).includes("\x04")).toBe(restarted);
       expect(log.filter((l) => l.startsWith("B \""))).toEqual([]); // nothing typed into board B
+    });
+  }
+});
+
+describe("a board that connects while the last one closes (review 2026-12-07 round 3 #2)", () => {
+  it("is not detached by it, nor given its error", async () => {
+    const { dm, sent } = setup();
+    const log: string[] = [];
+    let fail!: (e: Error) => void;
+    const slow = new Promise<void>((_, reject) => (fail = reject));
+    await dm.connectEmulator(virtualLink("A", log, slow) as any, vinfo("A"));
+    const closing = dm.disconnect();
+    await dm.connectEmulator(virtualLink("B", log) as any, vinfo("B"));
+    fail(new Error("flash_not_saved: A's last image"));
+    await closing;
+    expect(deviceMessages(sent)).toEqual(["A", "device.detached", "B"]);
+    expect(dm.virtual?.id).toBe("B");
+    expect(dm.error).toBeNull();
+  });
+
+  it("a close that fails with no other board since is shown", async () => {
+    const { dm, sent } = setup();
+    await dm.connectEmulator(virtualLink("A", [], Promise.reject(new Error("flash_not_saved: x"))) as any, vinfo("A"));
+    await dm.disconnect();
+    expect(dm.error).toBe("flash_not_saved: x");
+    expect(deviceMessages(sent)).toEqual(["A", "device.detached"]);
+  });
+});
+
+describe("a serial port that opens slowly while a virtual board connects (review 2026-12-07 round 3 #2)", () => {
+  for (const order of ["the port opens first", "the virtual board starts first"] as const) {
+    it(`${order}: the virtual board stays and the port is closed`, async () => {
+      const { dm, sent } = setup();
+      let opened!: () => void;
+      let portClosed = false;
+      const port = {
+        getInfo: () => ({ usbVendorId: 0x2e8a, usbProductId: 5 }),
+        open: () => new Promise<void>((r) => (opened = r)),
+        setSignals: async () => {},
+        close: async () => void (portClosed = true),
+        readable: new ReadableStream<Uint8Array>({ start() {} }),
+        writable: new WritableStream<Uint8Array>(),
+      };
+      (globalThis as any).navigator ??= {};
+      const nav = globalThis.navigator as any;
+      const serial = nav.serial;
+      nav.serial = { getPorts: async () => [port] };
+      dm.caps = { ...dm.caps, serial: true };
+      const log: string[] = [];
+      const b = virtualLink("B", log);
+      try {
+        let virtual: Promise<unknown> | null = null;
+        if (order === "the virtual board starts first") virtual = dm.connectEmulator(b as any, vinfo("B"));
+        const auto = dm.autoConnect();
+        await new Promise((r) => setTimeout(r, 0));
+        if (order === "the port opens first") virtual = dm.connectEmulator(b as any, vinfo("B"));
+        await virtual;
+        opened();
+        await auto;
+      } finally {
+        nav.serial = serial;
+      }
+      expect(dm.conns.repl).toBe(b);
+      expect(portClosed).toBe(true);
+      expect(log).not.toContain("B closing");
+      expect(deviceMessages(sent)).toEqual(["B"]);
+      await dm.disconnect();
     });
   }
 });

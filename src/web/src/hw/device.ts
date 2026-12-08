@@ -308,9 +308,11 @@ export class DeviceManager implements Hardware {
       }
       if (!conns.length) return;
       const [repl, data] = conns.length > 1 ? await this.probeRoles(conns) : [conns[0], undefined];
-      if (conns.some((c) => c.closed)) {
-        // lost while opening or probing: never announced, nothing to detach (review 2026-12-05)
-        for (const c of conns) await c.close();
+      if (conns.some((c) => c.closed) || this.attached) {
+        // lost while opening or probing, or another board (a virtual one) connected meanwhile:
+        // never announced, nothing to detach, and the other board stays (review 2026-12-05;
+        // review 2026-12-07 round 3 #2)
+        for (const c of conns) await c.close().catch(() => {});
         return;
       }
       this.conns = { repl, ...(data ? { data } : {}) };
@@ -357,6 +359,10 @@ export class DeviceManager implements Hardware {
     void this.disconnect();
   }
 
+  /** The board is gone the moment its ports are dropped: the backend is told then, before
+   *  they close (slowly, for a virtual board saving its flash). A board that connects while
+   *  they close is never detached by it, nor given the closing board's error (review
+   *  2026-12-07 round 3 #2). */
   async disconnect(): Promise<void> {
     const conns = Object.values(this.conns).filter(Boolean) as PortConn[];
     if (!conns.length) return;
@@ -364,6 +370,8 @@ export class DeviceManager implements Hardware {
     this.tap = null;
     this.virtual = null;
     this.fsMode = null;
+    this.sink?.send({ type: "device.detached" });
+    const gen = this.connections;
     let failed: string | null = null;
     for (const c of conns) {
       try {
@@ -374,9 +382,10 @@ export class DeviceManager implements Hardware {
     }
     // a virtual board's last flash image was not stored: shown on the connect page; stored
     // after all, an earlier failure no longer holds
-    if (failed) this.error = failed;
-    else if (this.error?.startsWith("flash_not_saved")) this.error = null;
-    this.sink?.send({ type: "device.detached" });
+    if (this.connections === gen) {
+      if (failed) this.error = failed;
+      else if (this.error?.startsWith("flash_not_saved")) this.error = null;
+    }
     this.bump();
   }
 
