@@ -13,6 +13,10 @@ from the network only: while it runs, mip's ``open`` refuses every local file
 (code review, #22), so a package can never copy a file of this computer into ``src/``.
 Downloads go only to https URLs on public addresses, redirects included (code review, #36):
 a package's ``urls`` or ``deps`` cannot fetch a page of the local network into ``src/``.
+
+mip runs in a worker thread. A cancelled install stops it: no download starts and no file is
+written after the cancellation, and the cancellation goes on only once the thread has stopped
+(review 2026-12-07 round 3 #3).
 """
 
 from __future__ import annotations
@@ -46,10 +50,16 @@ _lock = threading.Lock()  # redirect_stdout is process-wide
 class MirrorTransport:
     """The subset of mpremote's Transport that mip uses, backed by ``src/``."""
 
-    def __init__(self, src: Path, mpy_version: int | None):
+    def __init__(self, src: Path, mpy_version: int | None, stop: threading.Event | None = None):
         self.src = src.resolve()
         self.mpy_version = mpy_version
         self.written: list[str] = []
+        self.stop = stop or threading.Event()
+
+    def check(self) -> None:
+        """The install was cancelled: mip stops at its next download or write."""
+        if self.stop.is_set():
+            raise CommandError("cancelled")
 
     def _path(self, p: str) -> Path:
         if sync.excluded(p):  # e.g. lib/.git/config: never installed (code review #40)
@@ -72,6 +82,7 @@ class MirrorTransport:
         return hashlib.new(algo, f.read_bytes()).digest()
 
     def fs_writefile(self, p: str, data: bytes, progress_callback: Any = None) -> None:
+        self.check()
         f = self._path(p)
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(data)
@@ -152,16 +163,23 @@ def _fetch(url: str, *args: Any, **kwargs: Any) -> Any:
     return _open(url)
 
 
-# what mip sees as ``urllib`` while it installs: urlopen checks every URL
-_mip_urllib = types.SimpleNamespace(request=types.SimpleNamespace(urlopen=lambda url, *a, **k: _fetch(url)), error=urllib.error)
+def _mip_urllib(t: MirrorTransport) -> Any:
+    """What mip sees as ``urllib`` while it installs: urlopen checks every URL, and downloads
+    nothing once the install was cancelled."""
+
+    def urlopen(url: str, *args: Any, **kwargs: Any) -> Any:
+        t.check()
+        return _fetch(url)
+
+    return types.SimpleNamespace(request=types.SimpleNamespace(urlopen=urlopen), error=urllib.error)
 
 
-def _install_sync(src: Path, package: str, version: str | None, mpy_version: int | None) -> dict[str, Any]:
-    t = MirrorTransport(src, mpy_version)
+def _install_sync(src: Path, package: str, version: str | None, mpy_version: int | None, stop: threading.Event | None = None) -> dict[str, Any]:
+    t = MirrorTransport(src, mpy_version, stop)
     out = io.StringIO()
     with _lock, contextlib.redirect_stdout(out):
         mip.open = _no_local_files  # shadows the builtin inside mip only
-        mip.urllib = _mip_urllib  # type: ignore[attr-defined]
+        mip.urllib = _mip_urllib(t)  # type: ignore[attr-defined]
         try:
             # never connected (no .mpy version known): install .py sources
             mip._install_package(t, package, INDEX, TARGET, version, bool(mpy_version))
@@ -172,8 +190,16 @@ def _install_sync(src: Path, package: str, version: str | None, mpy_version: int
 
 
 async def install(src: Path, package: str, version: str | None, mpy_version: int | None) -> dict[str, Any]:
+    stop = threading.Event()
+    work = asyncio.ensure_future(asyncio.to_thread(_install_sync, src, package, version, mpy_version, stop))
     try:
-        return await asyncio.to_thread(_install_sync, src, package, version, mpy_version)
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        # a thread cannot be cancelled: it stops before its next download or write, and has
+        # stopped when the cancellation goes on (nothing is written into the project after it)
+        stop.set()
+        await asyncio.wait([work])
+        raise
     except CommandError as e:
         raise RuntimeError(str(e)) from e
 
