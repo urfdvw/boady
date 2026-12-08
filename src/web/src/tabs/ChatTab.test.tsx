@@ -46,3 +46,54 @@ it("puts a refused message back into the box", async () => {
   act(() => root.unmount());
   host.remove();
 });
+
+it("keeps what was typed while another tab is shown, per project, until it is sent (review 2026-12-07 round 3 #6)", async () => {
+  const sent: any[] = [];
+  const conn: Connection = { open() {}, close() {}, send: (m: object) => void sent.push(m), onMessage: () => {}, onOpen: () => {}, onClose: () => {} };
+  const hw: Hardware = { caps: { serial: true, msc: false }, mode: "browser", handle: async () => ({}) };
+  const backend = new Backend(conn, hw, "t");
+  backend.start();
+  conn.onMessage({ type: "hello.ok" });
+  const project = (id: string) =>
+    act(() => conn.onMessage({ type: "state", project: { id, permission_level: "write_protect" }, device: { attached: true }, agent: { running: false } }));
+  project("draft-a");
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const show = (chat: boolean) =>
+    act(() =>
+      root.render(
+        <I18nContext.Provider value={{ lang: "en", t: (k: string, v?: Record<string, string | number>) => translate("en", k, v) } as any}>
+          {chat ? <ChatTab backend={backend} /> : <div>files</div>}
+        </I18nContext.Provider>,
+      ),
+    );
+  const box = () => host.querySelector("textarea") as HTMLTextAreaElement;
+  const type = (text: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), text);
+      box().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  show(true);
+  type("half a message");
+  show(false); // another tab: the Chat tab is unmounted
+  show(true);
+  expect(box().value).toBe("half a message");
+  project("draft-b"); // another project has its own box
+  show(true);
+  expect(box().value).toBe("");
+  type("for b");
+  project("draft-a");
+  show(true);
+  expect(box().value).toBe("half a message");
+  await act(async () => (host.querySelector("button.btn.primary.icon") as HTMLElement).click());
+  expect(sent.at(-1)).toEqual({ type: "user_message", text: "half a message" });
+  show(false);
+  show(true);
+  expect(box().value).toBe(""); // sent: gone
+  project("draft-b");
+  show(true);
+  expect(box().value).toBe("for b");
+  act(() => root.unmount());
+  host.remove();
+});

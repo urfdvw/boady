@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, Send, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Backend, ChatItem, PermissionLevel } from "../backend";
 import { translateNotice, useI18n } from "../i18n";
+import { chatDraft, setChatDraft } from "../state/chatDraft";
 
 function Text({ text }: { text: string }) {
   // minimal markdown: fenced code blocks and inline code
@@ -109,9 +110,17 @@ function PermissionCard({ item, backend }: { item: Extract<ChatItem, { kind: "pe
 
 export function ChatTab({ backend }: { backend: Backend }) {
   const { t, lang } = useI18n();
-  const [draft, setDraft] = useState("");
-  const listRef = useRef<HTMLDivElement>(null);
   const st = backend.state;
+  // the unsent text outlives the tab (chatDraft); each project has its own
+  const pid = st?.project?.id;
+  const [draft, setDraft] = useState(() => chatDraft(pid));
+  const [draftOf, setDraftOf] = useState(pid);
+  if (draftOf !== pid) {
+    setDraftOf(pid);
+    setDraft(chatDraft(pid));
+  }
+  useEffect(() => setChatDraft(draftOf, draft), [draftOf, draft]);
+  const listRef = useRef<HTMLDivElement>(null);
   const items = backend.items;
 
   const results = useMemo(() => {
