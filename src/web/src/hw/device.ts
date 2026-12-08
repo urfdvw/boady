@@ -619,6 +619,9 @@ export class DeviceManager implements Hardware {
       }, signal);
       return { written, deleted, channel: "msc", restarted: false };
     }
+    // the board the files are written to: it is the one saved and restarted, even if another
+    // board connects meanwhile (review 2026-12-07 round 3 #1)
+    const link = this.port("repl");
     let restart = false;
     await this.withRaw(signal, async (r) => {
       const st: CpWriteState = { disabledUsb: false };
@@ -638,8 +641,15 @@ export class DeviceManager implements Hardware {
       await cpFinishWrite(r, st);
       restart = type === "circuitpython";
     });
-    await (this.conns.repl as { checkpoint?: () => Promise<void> } | undefined)?.checkpoint?.(); // emulator: persist its flash
-    if (restart) await this.exclusive(() => this.port("repl").write(utf8("\x04"))); // soft reload runs code.py
-    return { written, deleted, channel: "serial", restarted: restart };
+    await (link as { checkpoint?: () => Promise<void> }).checkpoint?.(); // emulator: persist its flash
+    // soft reload runs code.py; not once the sync was cancelled or its board is gone
+    const restarted =
+      restart &&
+      (await this.exclusive(async () => {
+        if (signal.aborted || this.conns.repl !== link) return false;
+        await link.write(utf8("\x04"));
+        return true;
+      }));
+    return { written, deleted, channel: "serial", restarted };
   }
 }

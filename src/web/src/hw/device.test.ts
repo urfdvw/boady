@@ -434,3 +434,69 @@ describe("a file named __proto__ (review 2026-12-06 round 4 #3)", () => {
     expect(JSON.parse(JSON.stringify(r)).files["__proto__"]).toBe(r.files["__proto__"]); // as sent to the backend
   });
 });
+
+/** A virtual board's link; ``close`` waits for ``gate`` when given and may fail. */
+function virtualLink(name: string, log: string[], close?: Promise<void>) {
+  return {
+    info: {},
+    port: null,
+    emulated: { runtime: "micropython", firmware: name },
+    onData: () => {},
+    onLost: () => {},
+    write: async (b: Uint8Array) => void log.push(`${name} ${JSON.stringify(fromUtf8(b))}`),
+    close: async () => {
+      log.push(`${name} closing`);
+      await close;
+    },
+  };
+}
+const vinfo = (id: string) => ({ id, name: id, uid: `${id}${id}`, runtime: "micropython", version: "1.29.0", mpy: 6 });
+
+describe("a save that waits for the flash checkpoint restarts only its own board (review 2026-12-07 round 3 #1)", () => {
+  it("another board connects as the last step ends: the board written is the one saved", async () => {
+    const { dm } = setup();
+    fakeCircuitPython(dm, { hashlib: false });
+    const a = dm.conns.repl as any;
+    const saved: string[] = [];
+    a.checkpoint = async () => void saved.push("A");
+    const write = a.write;
+    const log: string[] = [];
+    const b = { ...virtualLink("B", log), checkpoint: async () => void saved.push("B") };
+    let switched: Promise<unknown> | null = null;
+    a.write = async (data: Uint8Array) => {
+      await write(data);
+      // leaving the raw REPL: the files are written
+      if (fromUtf8(data).includes("\x02") && !switched) switched = dm.connectEmulator(b as any, vinfo("B"));
+    };
+    const res = await dm.handle("fs.apply", { files: { "code.py": toBase64(utf8("new\n")) }, delete: [] }, new AbortController().signal);
+    await switched;
+    expect(saved).toEqual(["A"]);
+    expect(res.restarted).toBe(false);
+    expect(log.filter((l) => l.startsWith('B "'))).toEqual([]);
+  });
+
+  for (const meanwhile of ["another board connects", "the save is cancelled", "nothing"] as const) {
+    it(`${meanwhile}`, async () => {
+      const { dm } = setup();
+      const { state } = fakeCircuitPython(dm, { hashlib: false });
+      const a = dm.conns.repl as any;
+      let saved!: () => void;
+      let saving!: () => void;
+      const entered = new Promise<void>((r) => (saving = r));
+      a.checkpoint = () => (saving(), new Promise<void>((r) => (saved = r)));
+      const ctl = new AbortController();
+      const done = dm.handle("fs.apply", { files: { "code.py": toBase64(utf8("new\n")) }, delete: [] }, ctl.signal);
+      await entered;
+      const sentBefore = state.sent.length;
+      const log: string[] = [];
+      if (meanwhile === "another board connects") await dm.connectEmulator(virtualLink("B", log) as any, vinfo("B"));
+      if (meanwhile === "the save is cancelled") ctl.abort();
+      saved();
+      const res = await done;
+      const restarted = meanwhile === "nothing";
+      expect(res.restarted).toBe(restarted);
+      expect(state.sent.slice(sentBefore).includes("\x04")).toBe(restarted);
+      expect(log.filter((l) => l.startsWith("B \""))).toEqual([]); // nothing typed into board B
+    });
+  }
+});
