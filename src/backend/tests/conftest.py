@@ -101,7 +101,6 @@ def fake_client():
     FakeClient.hold = None
     FakeClient.held_fails = None
     FakeClient.disconnect_hold = None
-    FakeClient.disconnect_hold = None
     yield FakeClient
     FakeClient.instances = []
     FakeClient.script = None

@@ -1,11 +1,9 @@
 import asyncio
+import json
 
 import pytest
 
 from boady.hardware import HardwareBridge, HardwareError
-import json
-from pathlib import Path
-
 from boady.mcp_tools import ToolContext, decode_ctrl, decode_wait_for
 
 

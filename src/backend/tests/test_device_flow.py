@@ -8,7 +8,7 @@ import pytest
 from claude_agent_sdk import ResultMessage
 
 from boady import identify, mcp_tools
-from test_server import WS, attach_virtual, connect, env  # noqa: F401  (fixture reuse)
+from test_server import attach_virtual, connect, env  # noqa: F401  (fixture reuse)
 
 BOARD = {"uid": "4150325537323115", "runtime": "circuitpython"}
 

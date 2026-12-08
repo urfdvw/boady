@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 from boady.hardware import DeviceState
-from test_device_flow import BOARD, attach_real, board, project_on_real_board  # noqa: F401  (fixture reuse)
+from test_device_flow import board, project_on_real_board  # noqa: F401  (fixture reuse)
 from test_libraries import fake_circup  # noqa: F401
 from test_server import attach_virtual, board_and_project, connect, env  # noqa: F401
 

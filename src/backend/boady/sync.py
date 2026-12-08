@@ -15,7 +15,6 @@ import json
 import os
 import unicodedata
 from pathlib import Path
-from typing import Any
 
 from .config import SHARED_DIR
 
