@@ -2,8 +2,9 @@ import { CloudUpload, Download, GitCommitHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Backend } from "../backend";
 import { DiffView } from "../components/DiffView";
-import { translateError, useI18n } from "../i18n";
+import { useI18n } from "../i18n";
 import { settleWrites } from "../state/drafts";
+import { useRequests } from "../state/useRequests";
 
 /**
  * Version tab (D49): the local git's changes, diffs and history. Pull (with a
@@ -17,8 +18,7 @@ export function VersionTab({ backend }: { backend: Backend }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [diff, setDiff] = useState("");
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const { busy, note, run } = useRequests();
 
   useEffect(() => {
     if (selected && !changes.some((c) => c.path === selected)) setSelected(null);
@@ -38,19 +38,6 @@ export function VersionTab({ backend }: { backend: Backend }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, st?.git.status]);
 
-  const run = async (label: string, fn: () => Promise<any>, ok?: (r: any) => string) => {
-    setBusy(label);
-    setNote(null);
-    try {
-      const r = await fn();
-      if (ok) setNote({ ok: true, text: ok(r) });
-    } catch (e: any) {
-      setNote({ ok: false, text: translateError(lang, e.message) });
-    } finally {
-      setBusy(null);
-    }
-  };
-
   const hasRemote = (st?.git.remotes ?? []).length > 0;
   const commit = () =>
     run(
@@ -65,8 +52,10 @@ export function VersionTab({ backend }: { backend: Backend }) {
         setMessage("");
         return r;
       },
-      (r) =>
-        !r.message ? t("version.pushed") : r.pushed ? t("version.committedPushed", { message: r.message }) : t("version.committed", { message: r.message }),
+      {
+        ok: (r) =>
+          !r.message ? t("version.pushed") : r.pushed ? t("version.committedPushed", { message: r.message }) : t("version.committed", { message: r.message }),
+      },
     );
 
   return (
@@ -106,14 +95,14 @@ export function VersionTab({ backend }: { backend: Backend }) {
         <p className="muted small">{t("version.messageHelp")}</p>
         <div className="button-row">
           {hasRemote ? (
-            <button className="btn" disabled={!!busy} onClick={() => run("pull", () => backend.action("git.pull"), () => t("version.pulled"))}>
+            <button className="btn" disabled={!!busy} onClick={() => run("pull", () => backend.action("git.pull"), { ok: () => t("version.pulled") })}>
               <Download size={14} /> {t("version.pull")}
             </button>
           ) : (
             <button
               className="btn"
               disabled={!!busy}
-              onClick={() => window.confirm(t("version.confirmPublish")) && run("publish", () => backend.action("git.publish"), () => t("version.published"))}
+              onClick={() => window.confirm(t("version.confirmPublish")) && run("publish", () => backend.action("git.publish"), { ok: () => t("version.published") })}
             >
               <CloudUpload size={14} /> {t("version.publish")}
             </button>

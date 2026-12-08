@@ -1,7 +1,8 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Backend } from "../backend";
-import { translateError, useI18n } from "../i18n";
+import { useI18n } from "../i18n";
+import { useRequests } from "../state/useRequests";
 
 interface Lib {
   name: string;
@@ -11,34 +12,19 @@ interface Lib {
 }
 
 export function LibraryTab({ backend }: { backend: Backend }) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const type = backend.state?.project?.type;
   const [libs, setLibs] = useState<Lib[] | null>(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<string[]>([]);
-  // requests on their way: a list read again by the watcher may end while a change still runs,
-  // and must not enable the buttons under it (review 2026-12-07 round 3 #4)
-  const [pending, setPending] = useState(0);
-  const busy = pending > 0;
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  // a list read again by the watcher may end while a change still runs: the tab stays busy
+  // until both ended (review 2026-12-07 round 3 #4)
+  const { busy, note, run } = useRequests();
 
-  const run = async (fn: () => Promise<any>, ok?: string, keepNote = false) => {
-    setPending((n) => n + 1);
-    if (!keepNote) setNote(null);
-    try {
-      const r = await fn();
-      if (ok) setNote({ ok: true, text: ok });
-      return r;
-    } catch (e: any) {
-      setNote({ ok: false, text: translateError(lang, e.message) });
-    } finally {
-      setPending((n) => n - 1);
-    }
-  };
-  const refresh = (keepNote = false) => run(async () => setLibs((await backend.action("lib.list")).libraries), undefined, keepNote);
+  const refresh = (keepNote = false) => run("list", async () => setLibs((await backend.action("lib.list")).libraries), { keepNote });
   /** Install, update or uninstall, then read the list again: what the change answered (done,
    *  or its error) stays on screen (review 2026-12-06 round 3 #7). */
-  const change = (fn: () => Promise<any>) => run(fn, t("library.done")).then(() => refresh(true));
+  const change = (fn: () => Promise<any>) => run("change", fn, { ok: () => t("library.done") }).then(() => refresh(true));
 
   // another project starts clean
   const projectId = backend.state?.project?.id;
@@ -67,11 +53,11 @@ export function LibraryTab({ backend }: { backend: Backend }) {
       <section>
         <div className="section-head">
           <h3>{t("library.installed")}</h3>
-          <button className="btn icon" title={t("common.refresh")} disabled={busy} onClick={() => refresh()}>
+          <button className="btn icon" title={t("common.refresh")} disabled={!!busy} onClick={() => refresh()}>
             <RefreshCw size={14} />
           </button>
           {!mp && (
-            <button className="btn" disabled={busy || !libs?.some((l) => l.outdated)} onClick={() => change(() => backend.action("lib.update"))}>
+            <button className="btn" disabled={!!busy || !libs?.some((l) => l.outdated)} onClick={() => change(() => backend.action("lib.update"))}>
               {t("library.updateAll")}
             </button>
           )}
@@ -87,7 +73,7 @@ export function LibraryTab({ backend }: { backend: Backend }) {
               </span>
               <button
                 className="btn"
-                disabled={busy}
+                disabled={!!busy}
                 onClick={() => window.confirm(t("library.confirmUninstall", { name: l.name })) && change(() => backend.action("lib.uninstall", { names: [l.name] }))}
               >
                 {t("library.uninstall")}
@@ -102,15 +88,15 @@ export function LibraryTab({ backend }: { backend: Backend }) {
           className="commit-row"
           onSubmit={(e) => {
             e.preventDefault();
-            run(async () => setResults((await backend.action("lib.search", { query })).results));
+            run("search", async () => setResults((await backend.action("lib.search", { query })).results));
           }}
         >
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={mp ? "aioble" : "bme280"} />
-          <button className="btn primary" disabled={busy} type="submit">
+          <button className="btn primary" disabled={!!busy} type="submit">
             {t("library.search")}
           </button>
           {mp && (
-            <button className="btn" type="button" disabled={busy || !query.trim()} onClick={() => change(() => backend.action("lib.install", { names: [query.trim()] }))}>
+            <button className="btn" type="button" disabled={!!busy || !query.trim()} onClick={() => change(() => backend.action("lib.install", { names: [query.trim()] }))}>
               {t("library.install")}
             </button>
           )}
@@ -119,7 +105,7 @@ export function LibraryTab({ backend }: { backend: Backend }) {
           {results.map((name) => (
             <li key={name}>
               <span className="ellipsis">{name}</span>
-              <button className="btn" disabled={busy || !!libs?.some((l) => l.name === name)} onClick={() => change(() => backend.action("lib.install", { names: [name] }))}>
+              <button className="btn" disabled={!!busy || !!libs?.some((l) => l.name === name)} onClick={() => change(() => backend.action("lib.install", { names: [name] }))}>
                 {t("library.install")}
               </button>
             </li>

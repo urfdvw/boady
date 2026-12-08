@@ -1,9 +1,9 @@
 import { RefreshCw, Upload } from "lucide-react";
-import { useState } from "react";
 import type { Backend } from "../backend";
 import type { DeviceManager, PortName } from "../hw/device";
 import { translateError, useI18n } from "../i18n";
 import { settleWrites } from "../state/drafts";
+import { useRequests } from "../state/useRequests";
 import { useDevice } from "../hw/useDevice";
 
 /**
@@ -16,8 +16,7 @@ export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager
   const st = backend.state;
   const d = st?.device;
   const board = st?.board;
-  const [busy, setBusy] = useState<string | null>(null);
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const { busy, note, run } = useRequests();
 
   const row = (k: string, v: string | null | undefined) => (
     <div className="kv">
@@ -25,19 +24,6 @@ export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager
       <span>{v || "—"}</span>
     </div>
   );
-  const run = async (label: string, fn: () => Promise<any>, summarize?: (r: any) => string) => {
-    setBusy(label);
-    setNote(null);
-    try {
-      const r = await fn();
-      if (summarize) setNote({ ok: true, text: summarize(r) });
-    } catch (e: any) {
-      setNote({ ok: false, text: translateError(lang, e.message) });
-    } finally {
-      setBusy(null);
-    }
-  };
-
   /** The board gets what the editor typed: its writes land first, and an edit that could not be
    *  written stops the save (review 2026-12-06 round 3 #6), as for a commit. The save names the
    *  project it was asked for. */
@@ -77,13 +63,13 @@ export function DeviceTab({ backend, hw }: { backend: Backend; hw: DeviceManager
           {dm.error && <div className="notice error">{translateError(lang, dm.error)}</div>}
         </div>
         <div className="card-actions">
-          <button className="btn" disabled={!!busy || !d?.uid || !st?.project} onClick={() => run("refresh", () => backend.action("board.refresh"), (r) => t("files.refreshed", { files: r.files ?? 0, unsaved: r.unsaved ?? 0 }))}>
+          <button className="btn" disabled={!!busy || !d?.uid || !st?.project} onClick={() => run("refresh", () => backend.action("board.refresh"), { ok: (r) => t("files.refreshed", { files: r.files ?? 0, unsaved: r.unsaved ?? 0 }) })}>
             <RefreshCw size={14} /> {t("device.refresh")}
           </button>
           <button
             className="btn"
             disabled={!!busy || !d?.uid || !st?.project || unsaved === 0}
-            onClick={() => window.confirm(t("device.confirmSaveAll", { n: unsaved })) && run("save", () => saveAll(), (r) => t("files.savedSummary", { written: r.written?.length ?? 0, deleted: r.deleted?.length ?? 0 }))}
+            onClick={() => window.confirm(t("device.confirmSaveAll", { n: unsaved })) && run("save", () => saveAll(), { ok: (r) => t("files.savedSummary", { written: r.written?.length ?? 0, deleted: r.deleted?.length ?? 0 }) })}
           >
             <Upload size={14} /> {t("device.saveAll")}
           </button>
