@@ -273,6 +273,18 @@ Phase 1 does not depend on any pre-check result (desktop, no hardware), so it wa
 - *Code layout (clean code):* each hardware tab is its own file (`SerialTab`, `PlotTab`, `LibraryTab`, `DeviceTab`); `useDevice` is in `src/hw/useDevice.ts`. `readApplies` covers only opening a file, the one way the app uses it. Unused code removed: `Pico.pending`, `.git-mark`, the strings `app.name`, `common.confirm`, `common.save`, `common.saved`.
 - *Proposed, not done:* the Files tab keeps its editor state in several places (React state with mirror refs, the AutoSaver, the per-project drafts, writers and leftovers), and each action (open, delete, restore, close, commit) checks its own conditions. Moving this into one editor-session object with the component only showing it and sending actions is a larger change, left for Master to schedule.
 
+**D72 — Fixes from the review of 2026-12-07 (round 3) at `8b9a416`.** Behaviour rules that changed or were made explicit:
+- *Save over serial (amends D52):* a save keeps the board it writes to: that board's flash is checkpointed, and it gets the Ctrl-D that runs `code.py` only if the save was not cancelled and it is still the connected board (`restarted` says whether it did).
+- *Board connections (amends D51, D52):* the backend is told `device.detached` when a board's ports are dropped, before they close; a close that ends after another board connected leaves that board, and the connect page's error, alone. A serial port that finishes opening after another board (a virtual one) connected is closed again; the other board stays.
+- *MicroPython library install (amends 「库管理」):* a cancelled install stops its mip thread before the next download or write, and the cancellation goes on only once the thread stopped. CircuitPython's circup subprocess already stops (D71).
+- *Library tab:* a tab is busy until every request on its way ended: the list read again by the watcher while a change runs no longer enables the buttons. The Device, Version and Library tabs share this in `useRequests` (`src/state/useRequests.ts`).
+- *Git pull (amends D49):* uncommitted changes that conflict with the pulled commits are `pull_conflict` with the files, not "pulled": git exits 0 then, takes the commits, leaves conflict markers and keeps the stash. The page says so and to ask Claude to resolve them. Pull errors are bare codes (`no_remote`, `pull_not_ff`, `pull_conflict`) so the page translates them; with the `git:` prefix they were never translated.
+- *Chat box:* the unsent text is kept per project outside React (`src/state/chatDraft.ts`), until it is sent or cleared: showing another tab no longer drops it. Not across a page reload.
+- *Agent session:* the end of the client's message stream (Claude Code exited, or its output could not be read) shuts that client (`disconnect`), forgets it so the next message starts a new one, and ends a running turn with a notice; a turn begun meanwhile on a new client is not ended.
+- *Prompts (clean code):* the messages of the one-shot calls are prompt files (`tasks/identify_board_request.md`, `tasks/commit_message_request.md`); `prompts.task` fills `{{key}}` in one pass, so a diff holding `{{stat}}` stays as it is.
+- *Unused code removed:* `Any` in `sync.py`, unused test imports, a repeated fixture reset.
+- *Still proposed, not done:* the Files tab editor-session refactor (D71).
+
 ## Open items for Master (verification and confirmation)
 
 Everything that so far could only be checked by Master, in one place (collected 2026-12-03 from every report). Detailed steps are in the checklists below; items without a checklist have their steps here.
