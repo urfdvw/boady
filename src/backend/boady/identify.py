@@ -65,7 +65,7 @@ async def identify(
     client = client_factory(opts)
     await client.connect()
     try:
-        await client.query("A board was just connected. Identify it now.")
+        await client.query(prompts.task("identify_board_request").strip())
         async for msg in client.receive_response():
             if isinstance(msg, AssistantMessage):
                 for b in msg.content:

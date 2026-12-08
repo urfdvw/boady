@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .config import PROMPTS_DIR
@@ -25,7 +26,6 @@ def project_claude_md(project_type: str) -> str:
 
 
 def task(name: str, **fmt: str) -> str:
-    text = load(f"tasks/{name}.md")
-    for k, v in fmt.items():
-        text = text.replace("{{" + k + "}}", v)
-    return text
+    """``tasks/<name>.md`` with ``{{key}}`` replaced, in one pass: a value that holds
+    ``{{other}}`` (a diff can) stays as it is."""
+    return re.sub(r"\{\{(\w+)\}\}", lambda m: fmt.get(m.group(1), m.group(0)), load(f"tasks/{name}.md"))

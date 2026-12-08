@@ -22,7 +22,7 @@ async def generate(stat: str, diff: str, workdir: Path, token_file: Path | None,
     client = client_factory(opts)
     await client.connect()
     try:
-        await client.query(f"git diff --cached --stat:\n{stat}\n\nStaged diff (may be cut):\n{diff}")
+        await client.query(prompts.task("commit_message_request", stat=stat, diff=diff).strip())
         async for msg in client.receive_response():
             if isinstance(msg, AssistantMessage):
                 for b in msg.content:
