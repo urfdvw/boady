@@ -16,11 +16,14 @@ export function LibraryTab({ backend }: { backend: Backend }) {
   const [libs, setLibs] = useState<Lib[] | null>(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
+  // requests on their way: a list read again by the watcher may end while a change still runs,
+  // and must not enable the buttons under it (review 2026-12-07 round 3 #4)
+  const [pending, setPending] = useState(0);
+  const busy = pending > 0;
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const run = async (fn: () => Promise<any>, ok?: string, keepNote = false) => {
-    setBusy(true);
+    setPending((n) => n + 1);
     if (!keepNote) setNote(null);
     try {
       const r = await fn();
@@ -29,7 +32,7 @@ export function LibraryTab({ backend }: { backend: Backend }) {
     } catch (e: any) {
       setNote({ ok: false, text: translateError(lang, e.message) });
     } finally {
-      setBusy(false);
+      setPending((n) => n - 1);
     }
   };
   const refresh = (keepNote = false) => run(async () => setLibs((await backend.action("lib.list")).libraries), undefined, keepNote);

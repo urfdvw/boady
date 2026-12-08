@@ -94,16 +94,17 @@ describe("library changes report their outcome (review 2026-12-06 round 3 #7)", 
 });
 
 /** A tab whose backend reports file changes (the watcher), with ``libs`` as the installed list. */
-function watched(libs: { names: string[] }, fail: string | null = "circup_missing") {
+function watched(libs: { names: string[] }, fail: string | null = "circup_missing", hold?: Promise<void>, type = "micropython") {
   const calls: string[] = [];
-  const state: any = { project: { id: "p", type: "micropython" }, tree: [] };
+  const state: any = { project: { id: "p", type }, tree: [] };
   const listeners = new Set<(paths: string[], project: string) => void>();
   const backend: any = {
     state,
     onFilesChanged: (fn: (paths: string[], project: string) => void) => (listeners.add(fn), () => listeners.delete(fn)),
     action: async (name: string) => {
       calls.push(name);
-      if (name === "lib.list") return { libraries: libs.names.map((n) => ({ name: n, version: "", latest: null, outdated: false })) };
+      if (name === "lib.list") return { libraries: libs.names.map((n) => ({ name: n, version: "", latest: null, outdated: n.startsWith("old") })) };
+      await hold;
       if (fail) throw new Error(fail);
       return {};
     },
@@ -170,5 +171,28 @@ describe("the list follows the library files, not their number (review 2026-12-0
     await w.changed(["src/lib"]); // the folder itself (removed, say)
     await settle();
     expect(w.lists()).toBe(lists + 2);
+  });
+});
+
+describe("the list read again while a change runs (review 2026-12-07 round 3 #4)", () => {
+  it("keeps the buttons disabled until the change ends", async () => {
+    let finish!: () => void;
+    const w = watched({ names: ["old_lib"] }, null, new Promise<void>((r) => (finish = r)), "circuitpython");
+    await settle();
+    const updateAll = () => button(translate("en", "library.updateAll"));
+    const uninstall = () => button(translate("en", "library.uninstall"));
+    expect(updateAll().disabled).toBe(false);
+    await act(async () => updateAll().click()); // the update is on its way
+    expect(updateAll().disabled).toBe(true);
+    const lists = w.lists();
+    await w.changed(["src/lib/old_lib.py"]); // the update's first files: the list is read again
+    await settle();
+    expect(w.lists()).toBe(lists + 1);
+    expect(updateAll().disabled).toBe(true);
+    expect(uninstall().disabled).toBe(true);
+    finish();
+    await settle();
+    expect(updateAll().disabled).toBe(false);
+    expect(host.querySelector(".notice")?.textContent).toContain(translate("en", "library.done"));
   });
 });
