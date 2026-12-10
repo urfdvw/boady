@@ -1,0 +1,19 @@
+# dependencies and caches
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# APK signing key: stays in the project directory, never committed (keep a separate backup!)
+*.jks
+*.keystore
+keystore.properties
+src/android/signing/
+
+# Android build (src/android)
+src/android/local.properties
+src/android/.gradle/
+src/android/.kotlin/
+src/android/build/
+src/android/app/build/

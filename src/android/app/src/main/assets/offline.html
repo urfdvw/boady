@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>boady</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #1f2328; --muted: #59636e; --accent: #1f6feb; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --accent: #4493f8; } }
+  body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+  h1 { margin: 0 0 8px; font-size: 28px; }
+  p, li { color: var(--muted); }
+  code { font-size: 14px; word-break: break-all; }
+  .btn { display: inline-block; margin: 8px 8px 0 0; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; }
+  .btn.primary { background: var(--accent); color: #fff; }
+  section + section { margin-top: 28px; }
+</style>
+</head>
+<body>
+<h1>boady</h1>
+<section>
+  <h3>The backend is not running</h3>
+  <ol>
+    <li>Open the <b>Terminal</b> app (the Pixel's Linux terminal).</li>
+    <li>Start the backend: <code>~/boady/.venv/bin/python ~/boady/run.py</code></li>
+    <li>When the terminal asks to forward port 8765, allow it.</li>
+    <li>Keep the terminal open (do not swipe it away).</li>
+  </ol>
+  <a class="btn primary" href="boady:terminal">Open Terminal</a>
+  <a class="btn" href="boady:retry">Try again</a>
+</section>
+<section lang="zh">
+  <h3>后端没有运行</h3>
+  <ol>
+    <li>打开 <b>终端</b> App（Pixel 自带的 Linux 终端）。</li>
+    <li>启动后端：<code>~/boady/.venv/bin/python ~/boady/run.py</code></li>
+    <li>终端询问是否转发 8765 端口时，选择允许。</li>
+    <li>保持终端打开（不要从最近任务里划掉）。</li>
+  </ol>
+  <a class="btn primary" href="boady:terminal">打开终端</a>
+  <a class="btn" href="boady:retry">重试</a>
+</section>
+<script>setTimeout(function () { location.href = "boady:retry"; }, 4000);</script>
+</body>
+</html>

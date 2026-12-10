@@ -1,0 +1,31 @@
+{
+  "_comment": "Never synced in either direction: OS junk on USB drives, and the MicroPython ID file. Read by the backend (boady/sync.py) and the frontend (src/hw/syncRules.ts); a path is excluded if any of its parts matches; folded_names match ignoring case and trailing dots or spaces (code review #40: a .git synced into src/ is a repository whose config git would run); folded_file_names match only the last part (#45: without a HEAD file no folder is a git repository). See Specs/additional_specs.md D9, D47.",
+  "names": [
+    ".DS_Store",
+    ".Trashes",
+    ".fseventsd",
+    ".Spotlight-V100",
+    ".TemporaryItems",
+    ".metadata_never_index",
+    ".metadata_never_index_unless_rootfs",
+    ".metadata_direct_scope_only",
+    "System Volume Information",
+    "$RECYCLE.BIN",
+    "Thumbs.db",
+    "desktop.ini",
+    "LOST.DIR"
+  ],
+  "prefixes": [
+    "._",
+    ".Trash-"
+  ],
+  "root_files": [
+    ".boady_id"
+  ],
+  "folded_names": [
+    ".git"
+  ],
+  "folded_file_names": [
+    "HEAD"
+  ]
+}

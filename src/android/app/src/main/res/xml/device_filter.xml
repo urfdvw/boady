@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Boards that offer to open boady when plugged in: USB CDC (native USB boards) and the
+     common USB-serial chips (usb-serial-for-android's drivers). -->
+<resources>
+    <usb-device class="2" />           <!-- CDC (communications) device class -->
+    <usb-device class="239" subclass="2" protocol="1" /> <!-- composite with IAD (CircuitPython, MicroPython) -->
+    <usb-device vendor-id="6790" />    <!-- 0x1a86 WCH CH34x -->
+    <usb-device vendor-id="4292" />    <!-- 0x10c4 Silicon Labs CP210x -->
+    <usb-device vendor-id="1027" />    <!-- 0x0403 FTDI -->
+    <usb-device vendor-id="1659" />    <!-- 0x067b Prolific PL2303 -->
+</resources>
